@@ -17,7 +17,8 @@ export const authCookieOptions = {
   httpOnly: true,
   sameSite: "lax" as const,
   secure: process.env.NODE_ENV === "production",
-  maxAge: 60 * 60 * 24 * 30,
+  // Сессия на год — чтобы логиниться приходилось редко.
+  maxAge: 60 * 60 * 24 * 365,
   path: "/",
 };
 
@@ -37,7 +38,7 @@ export async function hashPin(pin: string): Promise<string> {
 export async function createToken(userId: string): Promise<string> {
   return new SignJWT({ userId })
     .setProtectedHeader({ alg: "HS256" })
-    .setExpirationTime("30d")
+    .setExpirationTime("365d")
     .sign(getSecret());
 }
 

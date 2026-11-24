@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { Badge } from "@/components/ui/Badge";
 import { BLOCK_TYPES, BlockType } from "@/lib/blocks";
+import { TelegramAuthButton } from "@/components/TelegramAuthButton";
 
 interface TemplateData {
   id: string;
@@ -87,7 +88,6 @@ export default function HomePage() {
   const [showAuth, setShowAuth] = useState(false);
   const [pendingAction, setPendingAction] = useState<"create" | string | null>(null);
   const [deleteEventId, setDeleteEventId] = useState<string | null>(null);
-  const [deletePin, setDeletePin] = useState("");
   const [deleteError, setDeleteError] = useState("");
 
   const fetchEvents = useCallback(async () => {
@@ -134,23 +134,12 @@ export default function HomePage() {
   async function confirmDeleteEvent() {
     if (!deleteEventId || !user) return;
     setDeleteError("");
-    // Verify PIN
-    const res = await fetch("/api/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pin: deletePin }),
-    });
-    if (!res.ok) {
-      setDeleteError(t("auth.wrongPin", lang));
-      return;
-    }
     const delRes = await fetch(`/api/events/${deleteEventId}`, { method: "DELETE" });
     if (!delRes.ok) {
       setDeleteError(t("event.deleteForbidden", lang));
       return;
     }
     setDeleteEventId(null);
-    setDeletePin("");
     fetchEvents();
   }
 
@@ -281,7 +270,6 @@ export default function HomePage() {
                       onClick={(e) => {
                         e.stopPropagation();
                         setDeleteEventId(event.id);
-                        setDeletePin("");
                         setDeleteError("");
                       }}
                       className="absolute top-3 right-3 opacity-0 group-hover:opacity-100 transition-opacity text-xs text-destructive hover:underline px-2 py-1"
@@ -313,7 +301,7 @@ export default function HomePage() {
         )}
       </main>
 
-      {/* Delete Event Modal (PIN confirmation) */}
+      {/* Delete Event Modal */}
       <Modal
         open={!!deleteEventId}
         onClose={() => setDeleteEventId(null)}
@@ -323,15 +311,6 @@ export default function HomePage() {
           <p className="text-sm text-text-secondary">
             {t("event.deleteConfirm", lang)}
           </p>
-          <Input
-            label={t("auth.pin", lang)}
-            value={deletePin}
-            onChange={(e) => setDeletePin(e.target.value)}
-            placeholder="1234"
-            maxLength={4}
-            inputMode="numeric"
-            autoFocus
-          />
           {deleteError && <p className="text-sm text-destructive">{deleteError}</p>}
           <div className="flex gap-2">
             <Button variant="destructive" onClick={confirmDeleteEvent}>
@@ -373,11 +352,11 @@ function UsersTab({
   onUpdate: () => void;
 }) {
   const { lang } = useLang();
-  const { user: currentUser, login, refresh } = useAuth();
+  const { user: currentUser, refresh } = useAuth();
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editMode, setEditMode] = useState<"nickname" | "pin">("nickname");
   const [editValue, setEditValue] = useState("");
   const [error, setError] = useState("");
+  const [linkOpen, setLinkOpen] = useState(false);
 
   async function saveNickname(userId: string) {
     setError("");
@@ -400,27 +379,6 @@ function UsersTab({
     }
   }
 
-  async function savePin(userId: string) {
-    setError("");
-    if (!/^\d{4}$/.test(editValue)) {
-      setError("PIN: 4 " + (lang === "ru" ? "цифры" : "digits"));
-      return;
-    }
-    const res = await fetch("/api/users", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId, newPin: editValue }),
-    });
-    if (res.ok) {
-      setEditingId(null);
-      // Re-login with new PIN if current user changed their PIN
-      if (currentUser && currentUser.userId === userId) {
-        await login(editValue);
-      }
-      onUpdate();
-    }
-  }
-
   async function deleteUser(userId: string) {
     if (!confirm(t("users.deleteConfirm", lang))) return;
     await fetch(`/api/users?userId=${userId}`, { method: "DELETE" });
@@ -436,6 +394,29 @@ function UsersTab({
   }
 
   return (
+    <div className="space-y-4">
+    {currentUser && !currentUser.telegramLinked && (
+      <Card>
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+          <p className="text-sm text-text-secondary">{t("users.linkTelegramHint", lang)}</p>
+          <Button size="sm" onClick={() => setLinkOpen(true)}>
+            {t("users.linkTelegram", lang)}
+          </Button>
+        </div>
+      </Card>
+    )}
+    <Modal open={linkOpen} onClose={() => setLinkOpen(false)} title={t("users.linkTelegram", lang)}>
+      {linkOpen && (
+        <TelegramAuthButton
+          mode="link"
+          label={t("users.linkTelegram", lang)}
+          onDone={() => {
+            setLinkOpen(false);
+            onUpdate();
+          }}
+        />
+      )}
+    </Modal>
     <Card>
       <CardTitle>{t("users.all", lang)} ({users.length})</CardTitle>
       <div className="mt-4 space-y-2">
@@ -449,23 +430,16 @@ function UsersTab({
                 <input
                   value={editValue}
                   onChange={(e) => setEditValue(e.target.value)}
-                  placeholder={editMode === "pin" ? "1234" : ""}
-                  maxLength={editMode === "pin" ? 4 : undefined}
-                  inputMode={editMode === "pin" ? "numeric" : undefined}
                   className="flex-1 px-3 py-1.5 bg-surface-card border border-border rounded-[var(--radius-apple)] text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-accent/50"
                   autoFocus
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      editMode === "pin" ? savePin(u.id) : saveNickname(u.id);
-                    }
+                    if (e.key === "Enter") saveNickname(u.id);
                     if (e.key === "Escape") setEditingId(null);
                   }}
                 />
                 <Button
                   size="sm"
-                  onClick={() =>
-                    editMode === "pin" ? savePin(u.id) : saveNickname(u.id)
-                  }
+                  onClick={() => saveNickname(u.id)}
                 >
                   {t("admin.save", lang)}
                 </Button>
@@ -477,6 +451,11 @@ function UsersTab({
               <>
                 <div>
                   <span className="font-medium text-sm">{u.nickname}</span>
+                  {currentUser?.userId === u.id && currentUser.telegramLinked && (
+                    <span className="text-xs text-[#229ED9] ml-2" title={t("users.telegramLinked", lang)}>
+                      ✈︎ {currentUser.telegramUsername ? `@${currentUser.telegramUsername}` : "Telegram"}
+                    </span>
+                  )}
                   <span className="text-xs text-text-tertiary ml-2">
                     {new Date(u.createdAt).toLocaleDateString(lang === "ru" ? "ru-RU" : "en-US")}
                   </span>
@@ -487,23 +466,11 @@ function UsersTab({
                     className="text-xs text-accent hover:underline px-2 py-1"
                     onClick={() => {
                       setEditingId(u.id);
-                      setEditMode("nickname");
                       setEditValue(u.nickname);
                       setError("");
                     }}
                   >
                     {t("users.changeNickname", lang)}
-                  </button>
-                  <button
-                    className="text-xs text-accent hover:underline px-2 py-1"
-                    onClick={() => {
-                      setEditingId(u.id);
-                      setEditMode("pin");
-                      setEditValue("");
-                      setError("");
-                    }}
-                  >
-                    {t("users.changePin", lang)}
                   </button>
                   <button
                     className="text-xs text-destructive hover:underline px-2 py-1"
@@ -520,6 +487,7 @@ function UsersTab({
         {error && <p className="text-xs text-destructive px-3">{error}</p>}
       </div>
     </Card>
+    </div>
   );
 }
 
@@ -534,7 +502,7 @@ function AuthModal({
 }) {
   const { login, register } = useAuth();
   const { lang } = useLang();
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"telegram" | "login" | "register">("telegram");
   const [nickname, setNickname] = useState("");
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
@@ -585,9 +553,30 @@ function AuthModal({
     );
   }
 
+  const legacyBack = (
+    <button
+      type="button"
+      className="text-sm text-text-secondary hover:underline"
+      onClick={() => { setMode("telegram"); setError(""); }}
+    >
+      {t("auth.backToTelegram", lang)}
+    </button>
+  );
+
   return (
-    <Modal open={open} onClose={onClose} title={mode === "login" ? t("auth.login", lang) : t("auth.register", lang)}>
-      {mode === "login" ? (
+    <Modal open={open} onClose={onClose} title={mode === "register" ? t("auth.register", lang) : t("auth.login", lang)}>
+      {mode === "telegram" ? (
+        <div className="flex flex-col gap-4">
+          {open && <TelegramAuthButton mode="login" onDone={onComplete} />}
+          <button
+            type="button"
+            className="text-xs text-text-tertiary hover:underline"
+            onClick={() => { setMode("login"); setError(""); }}
+          >
+            {t("auth.otherWays", lang)}
+          </button>
+        </div>
+      ) : mode === "login" ? (
         <form onSubmit={handleLogin} className="flex flex-col gap-4">
           <Input
             label={t("auth.pin", lang)}
@@ -607,6 +596,7 @@ function AuthModal({
           >
             {t("auth.noAccount", lang)}
           </button>
+          {legacyBack}
         </form>
       ) : (
         <form onSubmit={handleRegister} className="flex flex-col gap-4">
@@ -629,6 +619,7 @@ function AuthModal({
           >
             {t("auth.hasAccount", lang)}
           </button>
+          {legacyBack}
         </form>
       )}
     </Modal>

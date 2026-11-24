@@ -1,0 +1,68 @@
+// Минимальный клиент Telegram Bot API на fetch — без внешних зависимостей.
+
+// Переопределяется только для тестов (мок Telegram API).
+const API_BASE = process.env.TELEGRAM_API_BASE || "https://api.telegram.org";
+
+export function getBotToken(): string | null {
+  return process.env.TELEGRAM_BOT_TOKEN || null;
+}
+
+export function isTelegramConfigured(): boolean {
+  return !!getBotToken();
+}
+
+export async function tg<T = unknown>(
+  method: string,
+  params: Record<string, unknown> = {},
+  signal?: AbortSignal
+): Promise<T> {
+  const token = getBotToken();
+  if (!token) throw new Error("TELEGRAM_BOT_TOKEN не задан");
+
+  const res = await fetch(`${API_BASE}/bot${token}/${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+    signal,
+  });
+  const data = (await res.json()) as {
+    ok: boolean;
+    result?: T;
+    description?: string;
+    error_code?: number;
+  };
+  if (!data.ok) {
+    const err = new Error(`Telegram ${method}: ${data.description ?? res.status}`);
+    (err as Error & { code?: number }).code = data.error_code;
+    throw err;
+  }
+  return data.result as T;
+}
+
+// Имя бота нужно для ссылки t.me/<bot>?start=...; узнаём его один раз через getMe.
+const globalForBot = globalThis as unknown as { tgBotUsername?: string };
+
+export async function getBotUsername(): Promise<string> {
+  if (process.env.TELEGRAM_BOT_USERNAME) {
+    return process.env.TELEGRAM_BOT_USERNAME.replace(/^@/, "");
+  }
+  if (!globalForBot.tgBotUsername) {
+    const me = await tg<{ username: string }>("getMe");
+    globalForBot.tgBotUsername = me.username;
+  }
+  return globalForBot.tgBotUsername;
+}
+
+export interface TgUser {
+  id: number;
+  is_bot: boolean;
+  first_name: string;
+  last_name?: string;
+  username?: string;
+  language_code?: string;
+}
+
+export function tgDisplayName(u: TgUser): string {
+  const name = [u.first_name, u.last_name].filter(Boolean).join(" ").trim();
+  return (name || u.username || `user${u.id}`).slice(0, 50);
+}

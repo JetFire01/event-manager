@@ -20,6 +20,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           userId: data.user.userId,
           nickname: data.user.nickname,
           pin: prev && prev.userId === data.user.userId ? prev.pin : undefined,
+          telegramLinked: data.user.telegramLinked,
+          telegramUsername: data.user.telegramUsername,
         }));
       } else {
         setUser(null);

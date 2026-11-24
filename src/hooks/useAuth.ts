@@ -8,6 +8,8 @@ export interface AuthUser {
   // Известен только в текущей сессии (после логина/регистрации) — на сервер
   // и в localStorage не сохраняется.
   pin?: string;
+  telegramLinked?: boolean;
+  telegramUsername?: string | null;
 }
 
 interface AuthContextType {

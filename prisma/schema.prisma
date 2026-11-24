@@ -8,10 +8,13 @@ datasource db {
 }
 
 model User {
-  id        String   @id @default(cuid())
-  nickname  String
-  pinHash   String
-  createdAt DateTime @default(now())
+  id               String   @id @default(cuid())
+  nickname         String
+  // Старый вход по PIN — оставлен для аккаунтов без Telegram.
+  pinHash          String?
+  telegramId       String?  @unique
+  telegramUsername String?
+  createdAt        DateTime @default(now())
 
   participants Participant[]
   purchases    Purchase[]
@@ -144,4 +147,21 @@ model Purchase {
   buyer User  @relation(fields: [buyerId], references: [id])
 
   @@index([eventId])
+}
+
+// Одноразовая заявка на вход/привязку через Telegram-бота.
+// Браузер создаёт заявку, пользователь подтверждает её в боте,
+// браузер забирает сессию.
+model TelegramLogin {
+  id               String   @id
+  // pending → confirmed → used
+  status           String   @default("pending")
+  // Если задан — это привязка Telegram к уже существующему аккаунту.
+  linkUserId       String?
+  // SHA-256 секрета, который знает только браузер, начавший вход.
+  secretHash       String?
+  userId           String?
+  error            String?
+  createdAt        DateTime @default(now())
+  expiresAt        DateTime
 }

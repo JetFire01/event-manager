@@ -10,6 +10,8 @@ services:
       # Задайте JWT_SECRET в .env рядом с docker-compose.yml или в окружении —
       # без него контейнер намеренно не стартует.
       - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET to a long random string}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - APP_URL=${APP_URL:-}
     restart: unless-stopped
 
 volumes:
