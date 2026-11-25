@@ -32,6 +32,10 @@ model Event {
   numDays     Int      @default(1)
   eventTypeId String?
   createdBy   String
+  // Короткий номер для присоединения («Присоединиться к тусовке»).
+  code        String?  @unique
+  // null — ивент открытый (достаточно номера), иначе нужен ещё и пароль.
+  passwordHash String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 

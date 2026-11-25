@@ -9,6 +9,15 @@ import {
 } from "@/lib/auth";
 
 export async function POST(request: NextRequest) {
+  // Вход/регистрация по PIN отключены: аккаунты — через Telegram.
+  // LEGACY_PIN_AUTH=1 включает их обратно (нужно для тестов).
+  if (process.env.LEGACY_PIN_AUTH !== "1") {
+    return NextResponse.json(
+      { error: "Вход по PIN отключён — войдите через Telegram" },
+      { status: 410 }
+    );
+  }
+
   try {
     const body = await request.json();
     const { nickname } = body;

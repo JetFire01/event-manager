@@ -14,7 +14,7 @@ import {
   getEventDayDates,
 } from "@/lib/blocks";
 import { MealCell, groupMenuItems } from "@/components/MenuBlock";
-import { useLang, t } from "@/lib/i18n";
+import { useLang, t, blockTitle } from "@/lib/i18n";
 
 interface BlockData {
   id: string;
@@ -203,7 +203,7 @@ export default function SurveyPage() {
 
     if (anyConflict) {
       setConflictNotice(
-        "Часть данных была обновлена параллельно — мы подтянули свежую версию. Проверьте и сохраните ещё раз."
+        t("survey.conflictSome", lang)
       );
       return;
     }
@@ -239,7 +239,7 @@ export default function SurveyPage() {
     const r = await putResponse(blockId, response);
     if (r.conflict) {
       setConflictNotice(
-        "Эти данные изменили параллельно — мы подтянули свежую версию."
+        t("survey.conflictData", lang)
       );
       return;
     }
@@ -259,7 +259,7 @@ export default function SurveyPage() {
       const r = await putResponse(blockId, currentResp);
       if (r.conflict) {
         setConflictNotice(
-          "Этот блок изменили параллельно — мы подтянули свежую версию. Попробуйте добавить ещё раз."
+          t("survey.conflictBlock", lang)
         );
         return;
       }
@@ -300,7 +300,7 @@ export default function SurveyPage() {
             onClick={() => setConflictNotice(null)}
             className="text-xs underline shrink-0"
           >
-            закрыть
+            {t("common.close", lang)}
           </button>
         </div>
       )}
@@ -361,8 +361,8 @@ export default function SurveyPage() {
             </div>
             {startDateStr && (
               <p className="text-sm text-text-secondary">
-                {formatDateRu(startDateStr)}
-                {endDateStr && ` — ${formatDateRu(endDateStr)}`}
+                {formatDateRu(startDateStr, lang)}
+                {endDateStr && ` — ${formatDateRu(endDateStr, lang)}`}
               </p>
             )}
           </div>
@@ -490,7 +490,7 @@ function BlockSurvey({
 
     return (
       <Card>
-        <CardTitle>{block.title}</CardTitle>
+        <CardTitle>{blockTitle(block.type, block.title, lang)}</CardTitle>
         <CardDescription>{t("survey.howTravel", lang)}</CardDescription>
         <div className="flex gap-2 mt-3">
           <button
@@ -544,7 +544,7 @@ function BlockSurvey({
                     </span>
                     {data.departureDate && (
                       <p className="text-xs text-text-tertiary">
-                        {t("common.departure", lang)}: {formatDateRu(data.departureDate)}
+                        {t("common.departure", lang)}: {formatDateRu(data.departureDate, lang)}
                       </p>
                     )}
                     {data.fuelCost && (
@@ -622,7 +622,7 @@ function BlockSurvey({
   if (type === "tent") {
     return (
       <Card>
-        <CardTitle>{block.title}</CardTitle>
+        <CardTitle>{blockTitle(block.type, block.title, lang)}</CardTitle>
         <CardDescription>{t("survey.chooseTent", lang)}</CardDescription>
         <div className="mt-3 space-y-2">
           {block.items.map((item) => {
@@ -673,7 +673,7 @@ function BlockSurvey({
   if (type === "equipment") {
     return (
       <Card>
-        <CardTitle>{block.title}</CardTitle>
+        <CardTitle>{blockTitle(block.type, block.title, lang)}</CardTitle>
         <CardDescription>{t("survey.markBring", lang)}</CardDescription>
         <div className="mt-3 space-y-2">
           {block.items.map((item) => {
@@ -746,7 +746,7 @@ function BlockSurvey({
   if (type === "pyrotechnics" || type === "film") {
     return (
       <Card>
-        <CardTitle>{block.title}</CardTitle>
+        <CardTitle>{blockTitle(block.type, block.title, lang)}</CardTitle>
         <CardDescription>{t("survey.joinFunding", lang)}</CardDescription>
         <div className="mt-3 space-y-2">
           {block.items.map((item) => {
@@ -791,7 +791,7 @@ function BlockSurvey({
   if (type === "activities") {
     return (
       <Card>
-        <CardTitle>{block.title}</CardTitle>
+        <CardTitle>{blockTitle(block.type, block.title, lang)}</CardTitle>
         <CardDescription>{t("survey.plannedActivities", lang)}</CardDescription>
         <div className="mt-3 space-y-2">
           {block.items.map((item) => {
@@ -839,7 +839,7 @@ function BlockSurvey({
   // Default: day_food, custom
   return (
     <Card>
-      <CardTitle>{block.title}</CardTitle>
+      <CardTitle>{blockTitle(block.type, block.title, lang)}</CardTitle>
       {block.items.length > 0 && (
         <div className="mt-3 space-y-1">
           {block.items.map((item) => {
@@ -917,7 +917,7 @@ function AlcoholBlockSurvey({
 
   return (
     <Card>
-      <CardTitle>{block.title}</CardTitle>
+      <CardTitle>{blockTitle(block.type, block.title, lang)}</CardTitle>
       <CardDescription>{t("survey.whatDrink", lang)}</CardDescription>
       <div className="flex flex-wrap gap-2 mt-3">
         {alcoholOptions.map((opt) => (
@@ -1106,7 +1106,7 @@ function FoodBlockSurvey({
 
   return (
     <Card>
-      <CardTitle>{block.title}</CardTitle>
+      <CardTitle>{blockTitle(block.type, block.title, lang)}</CardTitle>
       {block.items.length > 0 && (
         <div className="mt-3">
           <button
@@ -1252,7 +1252,7 @@ function MenuBlockSurvey({
   return (
     <Card>
       <div className="flex items-center justify-between">
-        <CardTitle>{block.title}</CardTitle>
+        <CardTitle>{blockTitle(block.type, block.title, lang)}</CardTitle>
         <Button
           size="sm"
           variant="secondary"
@@ -1282,7 +1282,7 @@ function MenuBlockSurvey({
                   className="border border-border rounded-[var(--radius-apple)] p-3"
                 >
                   <div className="text-sm font-medium mb-2">
-                    {formatDateRu(date)}
+                    {formatDateRu(date, lang)}
                   </div>
                   <div className="space-y-3">
                     {meals.map((meal) => (

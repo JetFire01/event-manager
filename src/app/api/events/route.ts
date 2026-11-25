@@ -2,9 +2,18 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { BLOCK_TYPES, BlockType } from "@/lib/blocks";
+import { generateUniqueCode, hashPassword, validatePassword } from "@/lib/event-access";
 
+// Список ивентов — только те, где пользователь участник.
+// Чужие ивенты не видны: к ним присоединяются по номеру (/api/events/join).
 export async function GET() {
+  const user = await getCurrentUser();
+  if (!user) {
+    return NextResponse.json([]);
+  }
+
   const events = await prisma.event.findMany({
+    where: { participants: { some: { userId: user.userId } } },
     orderBy: { createdAt: "desc" },
     include: {
       _count: { select: { participants: true } },
@@ -12,7 +21,9 @@ export async function GET() {
     },
   });
 
-  return NextResponse.json(events);
+  return NextResponse.json(
+    events.map(({ passwordHash, ...e }) => ({ ...e, hasPassword: !!passwordHash }))
+  );
 }
 
 export async function POST(request: NextRequest) {
@@ -22,7 +33,18 @@ export async function POST(request: NextRequest) {
   }
 
   const body = await request.json();
-  const { title, description, startDate, endDate, numDays, eventTypeId } = body;
+  const { title, description, startDate, endDate, numDays, eventTypeId, password } = body;
+
+  // Пустой пароль — открытый ивент (присоединиться можно по одному номеру).
+  let passwordHash: string | null = null;
+  if (password !== undefined && password !== null && password !== "") {
+    const err = validatePassword(password);
+    if (err) {
+      return NextResponse.json({ error: err }, { status: 400 });
+    }
+    passwordHash = await hashPassword(password);
+  }
+  const code = await generateUniqueCode();
 
   if (!title || typeof title !== "string" || title.trim().length < 2) {
     return NextResponse.json(
@@ -53,6 +75,8 @@ export async function POST(request: NextRequest) {
         numDays: numDays ? days : 1,
         eventTypeId: template ? template.id : null,
         createdBy: user.userId,
+        code,
+        passwordHash,
       },
     });
 
@@ -115,5 +139,6 @@ export async function POST(request: NextRequest) {
     return created;
   });
 
-  return NextResponse.json(event, { status: 201 });
+  const { passwordHash: _hash, ...created } = event;
+  return NextResponse.json({ ...created, hasPassword: !!_hash }, { status: 201 });
 }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { isParticipant } from "@/lib/event-access";
 
 export async function GET(
   _request: NextRequest,
@@ -11,6 +12,9 @@ export async function GET(
     return NextResponse.json({ error: "Не авторизован" }, { status: 401 });
   }
   const { eventId } = await params;
+  if (!(await isParticipant(eventId, user.userId))) {
+    return NextResponse.json({ error: "Нет доступа к этому ивенту" }, { status: 403 });
+  }
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -46,7 +50,8 @@ export async function GET(
     return NextResponse.json({ error: "Ивент не найден" }, { status: 404 });
   }
 
-  return NextResponse.json(event);
+  const { passwordHash, ...rest } = event;
+  return NextResponse.json({ ...rest, hasPassword: !!passwordHash });
 }
 
 export async function PATCH(
@@ -98,7 +103,8 @@ export async function PATCH(
     },
   });
 
-  return NextResponse.json(event);
+  const { passwordHash, ...rest } = event;
+  return NextResponse.json({ ...rest, hasPassword: !!passwordHash });
 }
 
 export async function DELETE(

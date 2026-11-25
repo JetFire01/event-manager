@@ -14,7 +14,7 @@ export async function POST(
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
-    select: { id: true },
+    select: { id: true, createdBy: true },
   });
   if (!event) {
     return NextResponse.json({ error: "Ивент не найден" }, { status: 404 });
@@ -28,6 +28,15 @@ export async function POST(
 
   if (existing) {
     return NextResponse.json(existing);
+  }
+
+  // Новых участников добавляет только /api/events/join (по номеру и паролю).
+  // Здесь — лишь создатель, если его почему-то нет среди участников.
+  if (event.createdBy !== user.userId) {
+    return NextResponse.json(
+      { error: "Присоединитесь к ивенту по его номеру" },
+      { status: 403 }
+    );
   }
 
   const participant = await prisma.participant.create({

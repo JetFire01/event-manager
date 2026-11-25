@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { isParticipant } from "@/lib/event-access";
 import { callGemini, GeminiError } from "@/lib/gemini";
 
 interface FoodNormProduct {
@@ -80,6 +81,9 @@ export async function POST(
   }
 
   const { eventId } = await params;
+  if (!(await isParticipant(eventId, user.userId))) {
+    return NextResponse.json({ error: "Нет доступа к этому ивенту" }, { status: 403 });
+  }
   const body = await request.json().catch(() => ({}));
   const extraInstructions: string | undefined =
     typeof body?.extraInstructions === "string" ? body.extraInstructions.trim() : undefined;

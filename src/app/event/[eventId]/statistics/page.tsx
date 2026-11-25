@@ -15,7 +15,7 @@ import {
 } from "@/lib/blocks";
 import { groupMenuItems, mealLabel } from "@/components/MenuBlock";
 import { calculateFinances, FinanceResult } from "@/lib/money";
-import { useLang, t } from "@/lib/i18n";
+import { useLang, t, blockTitle } from "@/lib/i18n";
 
 interface EventData {
   id: string;
@@ -162,7 +162,7 @@ export default function StatisticsPage() {
             <textarea
               value={descText}
               onChange={(e) => setDescText(e.target.value)}
-              placeholder="Описание мероприятия..."
+              placeholder={t("stats.descriptionPlaceholder", lang)}
               rows={3}
               autoFocus
               className="w-full px-3.5 py-2.5 bg-surface-card border border-border rounded-[var(--radius-apple)] text-text-primary placeholder:text-text-tertiary text-sm transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent resize-none"
@@ -250,10 +250,10 @@ export default function StatisticsPage() {
           <CardTitle>{t("stats.dateAndPlace", lang)}</CardTitle>
           <div className="mt-2 space-y-1">
             <p className="text-sm">
-              {formatDateRu(datePlaceConfig.startDate)}
+              {formatDateRu(datePlaceConfig.startDate, lang)}
               {datePlaceConfig.startTime && `, ${datePlaceConfig.startTime}`}
               {datePlaceConfig.endDate &&
-                ` — ${formatDateRu(datePlaceConfig.endDate)}`}
+                ` — ${formatDateRu(datePlaceConfig.endDate, lang)}`}
               {datePlaceConfig.endTime && `, ${datePlaceConfig.endTime}`}
             </p>
             {datePlaceConfig.place && (
@@ -498,7 +498,7 @@ export default function StatisticsPage() {
           <div key={block.id}>
             <Card>
               <div className="flex items-center justify-between mb-2">
-                <CardTitle>{block.title}</CardTitle>
+                <CardTitle>{blockTitle(block.type, block.title, lang)}</CardTitle>
                 <div className="flex gap-0.5 items-center">
                   {idx > 0 && (
                     <button onClick={() => moveBlock(block.id, "up")} className="px-1.5 py-1 text-text-secondary hover:text-text-primary transition-colors text-lg leading-none">↑</button>
@@ -589,7 +589,7 @@ export default function StatisticsPage() {
                             )}
                           {data.departureDate && (
                             <p className="text-xs text-text-tertiary">
-                              {t("common.departure", lang)}: {formatDateRu(data.departureDate)}
+                              {t("common.departure", lang)}: {formatDateRu(data.departureDate, lang)}
                             </p>
                           )}
                           {data.notes && (
@@ -634,7 +634,7 @@ export default function StatisticsPage() {
                       <p key={item.id} className="text-sm text-warning">
                         {item.name}
                         {data.quantity && ` — ${data.quantity}`}
-                        {data.forEveryone && " (для всех!)"}
+                        {data.forEveryone && ` (${t("stats.forEveryone", lang)})`}
                       </p>
                     );
                   })}
@@ -709,7 +709,7 @@ function MenuStatsCard({
     <div>
       <Card>
         <div className="flex items-center justify-between mb-2">
-          <CardTitle>{block.title}</CardTitle>
+          <CardTitle>{blockTitle(block.type, block.title, lang)}</CardTitle>
           <div className="flex gap-0.5 items-center">
             {onMoveUp && (
               <button
@@ -755,7 +755,7 @@ function MenuStatsCard({
                   className="border border-border-light rounded-[var(--radius-apple)] p-3"
                 >
                   <div className="text-sm font-medium mb-2">
-                    {formatDateRu(date)}
+                    {formatDateRu(date, lang)}
                   </div>
                   <div className="space-y-2">
                     {meals.map((meal) => {

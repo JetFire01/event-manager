@@ -76,9 +76,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { user: authUser };
   }, []);
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
+    // Сначала дожидаемся удаления куки на сервере, и только потом «забываем»
+    // пользователя — иначе страница успевает перезапросить данные со старой сессией.
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
     setUser(null);
-    fetch("/api/auth/logout", { method: "POST" });
   }, []);
 
   return (

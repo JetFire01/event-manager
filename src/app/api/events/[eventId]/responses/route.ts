@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { isParticipant } from "@/lib/event-access";
 
 export async function PUT(
   request: NextRequest,
@@ -10,6 +11,9 @@ export async function PUT(
   const user = await getCurrentUser();
   if (!user) {
     return NextResponse.json({ error: "Не авторизован" }, { status: 401 });
+  }
+  if (!(await isParticipant(eventId, user.userId))) {
+    return NextResponse.json({ error: "Нет доступа к этому ивенту" }, { status: 403 });
   }
 
   const body = await request.json();
@@ -39,6 +43,14 @@ export async function PUT(
         { error: "Вы не участник этого ивента" },
         { status: 403 }
       );
+    }
+
+    const block = await prisma.block.findUnique({
+      where: { id: blockId },
+      select: { eventId: true },
+    });
+    if (!block || block.eventId !== eventId) {
+      return NextResponse.json({ error: "Блок не найден" }, { status: 404 });
     }
 
     const responseJson = JSON.stringify(response);

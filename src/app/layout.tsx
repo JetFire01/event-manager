@@ -25,7 +25,8 @@ export default function RootLayout({
       <head>
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){var t=localStorage.getItem("tusovka-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark")})()`,
+            // Ставим тему до отрисовки, чтобы не мигало: сохранённая или как в системе.
+            __html: `(function(){try{var t=localStorage.getItem("tusovka-theme");if(t!=="light"&&t!=="dark")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.setAttribute("data-theme",t)}catch(e){}})()`,
           }}
         />
       </head>

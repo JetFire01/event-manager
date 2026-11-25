@@ -4,6 +4,15 @@ import { hashPin, createToken, AUTH_COOKIE, authCookieOptions } from "@/lib/auth
 import { rateLimit } from "@/lib/rate-limit";
 
 export async function POST(request: NextRequest) {
+  // Вход/регистрация по PIN отключены: аккаунты — через Telegram.
+  // LEGACY_PIN_AUTH=1 включает их обратно (нужно для тестов).
+  if (process.env.LEGACY_PIN_AUTH !== "1") {
+    return NextResponse.json(
+      { error: "Вход по PIN отключён — войдите через Telegram" },
+      { status: 410 }
+    );
+  }
+
   const ip =
     request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
   if (!rateLimit(`login:${ip}`, 10, 15 * 60 * 1000)) {

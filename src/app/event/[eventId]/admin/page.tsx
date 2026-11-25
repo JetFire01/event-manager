@@ -17,7 +17,9 @@ import {
   getEventDayDates,
 } from "@/lib/blocks";
 import { MealCell, groupMenuItems } from "@/components/MenuBlock";
-import { useLang, t, Lang } from "@/lib/i18n";
+import { useLang, t, Lang, blockTitle } from "@/lib/i18n";
+import { useAuth } from "@/hooks/useAuth";
+import { EventAccessCard } from "@/components/EventAccess";
 
 const BLOCK_LABEL_KEYS: Record<BlockType, string> = {
   date_place: "block.datePlace",
@@ -71,6 +73,8 @@ export default function AdminPage() {
   const [blocks, setBlocks] = useState<BlockData[]>([]);
   const [participants, setParticipants] = useState<ParticipantInfo[]>([]);
   const [createdBy, setCreatedBy] = useState<string | null>(null);
+  const [access, setAccess] = useState<{ code: string | null; hasPassword: boolean } | null>(null);
+  const { user } = useAuth();
   const [showAddBlock, setShowAddBlock] = useState(false);
   const [editingItem, setEditingItem] = useState<{
     blockId: string;
@@ -84,6 +88,7 @@ export default function AdminPage() {
       setBlocks(data.blocks);
       setParticipants(data.participants);
       setCreatedBy(data.createdBy ?? null);
+      setAccess({ code: data.code ?? null, hasPassword: !!data.hasPassword });
     }
   }, [eventId]);
 
@@ -175,6 +180,17 @@ export default function AdminPage() {
           {t("admin.addBlock", lang)}
         </Button>
       </div>
+
+      {access && (
+        <EventAccessCard
+          key={String(access.hasPassword)}
+          eventId={eventId}
+          code={access.code}
+          hasPassword={access.hasPassword}
+          canEdit={!!user && user.userId === createdBy}
+          onChanged={fetchData}
+        />
+      )}
 
       {blocks.length === 0 ? (
         <Card className="text-center py-12">
@@ -338,7 +354,7 @@ function BlockEditor({
     <Card>
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
-          <CardTitle>{block.title}</CardTitle>
+          <CardTitle>{blockTitle(block.type, block.title, lang)}</CardTitle>
           <Badge variant="accent">{blockConfig ? blockLabel(blockConfig.key, lang) : block.type}</Badge>
           {exportNotice && (
             <span className="text-xs text-success font-medium animate-pulse">
@@ -510,7 +526,7 @@ function DatePlaceEditor({
     <Card>
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
-          <CardTitle>{block.title}</CardTitle>
+          <CardTitle>{blockTitle(block.type, block.title, lang)}</CardTitle>
           <Badge variant="accent">{t("block.datePlace", lang)}</Badge>
         </div>
         <Button size="sm" variant="ghost" onClick={onDeleteBlock}>
@@ -553,9 +569,9 @@ function DatePlaceEditor({
         />
         {startDate && (
           <p className="text-sm text-text-secondary">
-            {formatDateRu(startDate)}
+            {formatDateRu(startDate, lang)}
             {startTime && `, ${startTime}`}
-            {endDate && ` — ${formatDateRu(endDate)}`}
+            {endDate && ` — ${formatDateRu(endDate, lang)}`}
             {endTime && `, ${endTime}`}
           </p>
         )}
@@ -630,7 +646,7 @@ function ItemDisplay({
         )}
         {data.departureDate && (
           <p className="text-xs text-text-secondary mt-0.5">
-            {t("common.departure", lang)}: {formatDateRu(String(data.departureDate))}
+            {t("common.departure", lang)}: {formatDateRu(String(data.departureDate), lang)}
           </p>
         )}
         {data.notes && (
@@ -1008,7 +1024,7 @@ function ItemForm({
 
       {departureDate && isTransportCar && (
         <p className="text-xs text-text-secondary">
-          {t("common.departure", lang)}: {formatDateRu(departureDate)}
+          {t("common.departure", lang)}: {formatDateRu(departureDate, lang)}
         </p>
       )}
 
@@ -1095,7 +1111,7 @@ function MenuEditor({
     <Card>
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
-          <CardTitle>{block.title}</CardTitle>
+          <CardTitle>{blockTitle(block.type, block.title, lang)}</CardTitle>
           <Badge variant="accent">{t("block.menu", lang)}</Badge>
         </div>
         <div className="flex gap-1 items-center flex-wrap justify-end">
@@ -1151,7 +1167,7 @@ function MenuEditor({
             );
             return (
               <div key={dayIndex} className="border border-border rounded-[var(--radius-apple)] p-3">
-                <div className="text-sm font-medium mb-2">{formatDateRu(date)}</div>
+                <div className="text-sm font-medium mb-2">{formatDateRu(date, lang)}</div>
                 <div className="space-y-3">
                   {meals.map((meal) => (
                     <MealCell

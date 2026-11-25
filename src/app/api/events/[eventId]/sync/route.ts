@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { isParticipant } from "@/lib/event-access";
 
 export async function GET(
   _request: NextRequest,
@@ -11,6 +12,9 @@ export async function GET(
     return NextResponse.json({ error: "Не авторизован" }, { status: 401 });
   }
   const { eventId } = await params;
+  if (!(await isParticipant(eventId, user.userId))) {
+    return NextResponse.json({ error: "Нет доступа к этому ивенту" }, { status: 403 });
+  }
 
   const [event, blocks, items, claims, responses, participants] = await Promise.all([
     prisma.event.findUnique({

@@ -53,6 +53,7 @@ DATABASE_URL="file:./data/eventmanager.db" npm run dev
 | `TELEGRAM_BOT_TOKEN` | Recommended | Bot token from @BotFather. Enables "Log in with Telegram"; the bot runs inside the app via long polling, so the server only needs outbound access to `api.telegram.org`. |
 | `TELEGRAM_BOT_USERNAME` | Optional | Bot username. If omitted, it is fetched with `getMe`. |
 | `APP_URL` | Optional | App address shown by the bot on a plain `/start`, e.g. `https://pi.your-tailnet.ts.net`. |
+| `LEGACY_PIN_AUTH` | Optional | Set to `1` to re-enable the old PIN login/registration (off by default). |
 | `GEMINI_API_KEY` | Optional | Enables AI shopping list generation. Without it, the rest of the app can be used normally. |
 | `GEMINI_MODEL` | Optional | Gemini model name. Defaults to `gemini-2.5-flash`. |
 
@@ -79,7 +80,7 @@ For local development, you can place variables in `.env` in the project root. Do
 
 ## Notes
 
-- Participants log in with Telegram: the site opens the bot, the user taps "Confirm", and the browser receives a one-year session. Existing PIN accounts keep working and can link Telegram on the Users tab.
+- Participants log in with Telegram: the site opens the bot, the user taps "Confirm", and the browser receives a one-year session. The old PIN login is disabled by default (see `LEGACY_PIN_AUTH`).
 - The app also supports legacy PIN-based participant accounts and stores event data in SQLite. Anyone who can access a shared instance may be able to interact with its events; deploy it only on a network you intend to share with participants.
 - AI shopping list generation sends menu and event planning context to the configured Google Gemini API when requested.
 

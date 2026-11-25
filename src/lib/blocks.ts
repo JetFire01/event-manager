@@ -206,8 +206,16 @@ export function getEventDayDates(
   return result;
 }
 
-export function formatDateRu(dateStr: string): string {
+export function formatDateRu(dateStr: string, lang: "ru" | "en" = "ru"): string {
   const date = new Date(dateStr);
+  if (lang === "en") {
+    return date.toLocaleDateString("en-GB", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
+  }
   const months = [
     "января", "февраля", "марта", "апреля", "мая", "июня",
     "июля", "августа", "сентября", "октября", "ноября", "декабря",

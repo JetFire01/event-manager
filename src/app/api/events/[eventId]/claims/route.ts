@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { isParticipant } from "@/lib/event-access";
 
 export async function POST(
   request: NextRequest,
@@ -10,6 +11,9 @@ export async function POST(
   const user = await getCurrentUser();
   if (!user) {
     return NextResponse.json({ error: "Не авторизован" }, { status: 401 });
+  }
+  if (!(await isParticipant(eventId, user.userId))) {
+    return NextResponse.json({ error: "Нет доступа к этому ивенту" }, { status: 403 });
   }
 
   const body = await request.json();
@@ -60,6 +64,9 @@ export async function DELETE(
   const user = await getCurrentUser();
   if (!user) {
     return NextResponse.json({ error: "Не авторизован" }, { status: 401 });
+  }
+  if (!(await isParticipant(eventId, user.userId))) {
+    return NextResponse.json({ error: "Нет доступа к этому ивенту" }, { status: 403 });
   }
 
   const { searchParams } = new URL(request.url);

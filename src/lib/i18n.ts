@@ -86,14 +86,54 @@ const translations = {
   "auth.chooseNickname": { ru: "Выберите никнейм, по которому друзья смогут вас узнать.", en: "Choose a nickname so your friends can recognize you." },
 
   // Events
-  "event.new": { ru: "Новый ивент", en: "New event" },
+  "event.new": { ru: "Создать тусовку", en: "Create event" },
   "event.createFirst": { ru: "Создать первый ивент", en: "Create first event" },
+  "join.button": { ru: "Присоединиться к тусовке", en: "Join an event" },
+  "join.code": { ru: "Номер тусовки", en: "Event number" },
+  "join.codeHint": { ru: "6 цифр — спросите у организатора.", en: "6 digits — ask the organizer." },
+  "join.passwordNeeded": { ru: "Тусовка «{title}» под паролем", en: "Event “{title}” is password-protected" },
+  "join.password": { ru: "Пароль", en: "Password" },
+  "join.submit": { ru: "Присоединиться", en: "Join" },
+  "join.badCode": { ru: "Номер тусовки — 6 цифр", en: "The event number is 6 digits" },
+  "join.notFound": { ru: "Тусовка с таким номером не найдена", en: "No event with this number" },
+  "join.wrongPassword": { ru: "Неверный пароль", en: "Wrong password" },
+  "join.tooMany": { ru: "Слишком много попыток, попробуйте через 15 минут", en: "Too many attempts, try again in 15 minutes" },
+  "join.error": { ru: "Не удалось присоединиться", en: "Could not join" },
+  "access.title": { ru: "Доступ", en: "Access" },
+  "access.open": { ru: "Открытый — достаточно номера", en: "Open — the number is enough" },
+  "access.withPassword": { ru: "С паролем", en: "Password-protected" },
+  "access.password": { ru: "Пароль", en: "Password" },
+  "access.newPassword": { ru: "Новый пароль", en: "New password" },
+  "access.passwordHint": { ru: "Друзьям понадобятся номер тусовки и этот пароль.", en: "Friends will need the event number and this password." },
+  "access.passwordMin": { ru: "Пароль — минимум 4 символа", en: "Password must be at least 4 characters" },
+  "access.code": { ru: "Номер тусовки", en: "Event number" },
+  "access.shareHint": { ru: "Отправьте номер друзьям — они нажмут «Присоединиться к тусовке» на главной.", en: "Send the number to friends — they tap “Join an event” on the home page." },
+  "access.copy": { ru: "Скопировать", en: "Copy" },
+  "access.copied": { ru: "Скопировано", en: "Copied" },
+  "access.save": { ru: "Сохранить", en: "Save" },
+  "access.saved": { ru: "Сохранено", en: "Saved" },
+  "access.nowOpen": { ru: "Сейчас тусовка открытая", en: "The event is currently open" },
+  "access.nowPassword": { ru: "Сейчас тусовка под паролем", en: "The event is currently password-protected" },
+  "access.error": { ru: "Не удалось сохранить", en: "Could not save" },
+  "event.noAccess": { ru: "Нет доступа к этой тусовке", en: "You don't have access to this event" },
+  "event.noAccessHint": { ru: "Попросите у организатора номер и присоединитесь с главной страницы.", en: "Ask the organizer for the number and join from the home page." },
+  "survey.conflictSome": { ru: "Часть данных была обновлена параллельно — мы подтянули свежую версию. Проверьте и сохраните ещё раз.", en: "Some data was changed by someone else — we loaded the latest version. Please check and save again." },
+  "survey.conflictData": { ru: "Эти данные изменили параллельно — мы подтянули свежую версию.", en: "This data was changed by someone else — we loaded the latest version." },
+  "survey.conflictBlock": { ru: "Этот блок изменили параллельно — мы подтянули свежую версию. Попробуйте добавить ещё раз.", en: "This block was changed by someone else — we loaded the latest version. Please try adding again." },
+  "common.close": { ru: "закрыть", en: "close" },
+  "stats.forEveryone": { ru: "для всех!", en: "for everyone!" },
+  "stats.descriptionPlaceholder": { ru: "Описание мероприятия...", en: "Event description..." },
+  "theme.system": { ru: "Тема как в системе", en: "Theme: follow system" },
+  "theme.light": { ru: "Светлая тема", en: "Light theme" },
+  "theme.dark": { ru: "Тёмная тема", en: "Dark theme" },
+  "auth.logout": { ru: "Выйти", en: "Log out" },
+  "event.noEventsHint": { ru: "Создайте новую тусовку или присоединитесь к друзьям по номеру.", en: "Create a new event or join friends by its number." },
   "event.noEvents": { ru: "Пока нет ни одного ивента", en: "No events yet" },
   "event.create": { ru: "Создать", en: "Create" },
   "event.delete": { ru: "Удалить", en: "Delete" },
   "event.title": { ru: "Название", en: "Title" },
   "event.description": { ru: "Описание (необязательно)", en: "Description (optional)" },
-  "event.newEvent": { ru: "Новый ивент", en: "New event" },
+  "event.newEvent": { ru: "Новая тусовка", en: "New event" },
   "event.createError": { ru: "Ошибка создания ивента", en: "Error creating event" },
   "event.deleteConfirm": { ru: "Удалить этот ивент? Все его данные будут потеряны.", en: "Delete this event? All its data will be lost." },
   "event.deleteForbidden": { ru: "Удалить ивент может только его создатель", en: "Only the event creator can delete it" },
@@ -349,6 +389,33 @@ const translations = {
 } as const;
 
 type TranslationKey = keyof typeof translations;
+
+// Название блока на нужном языке. Блоки хранят название в базе на том языке,
+// на котором их создали; стандартные названия переводим, свои — оставляем как есть.
+const BLOCK_LABEL_KEYS: Record<string, string> = {
+  date_place: "block.datePlace", food: "block.food", menu: "block.menu",
+  alcohol: "block.alcohol", tent: "block.tent", equipment: "block.equipment",
+  transport: "block.transport", pyrotechnics: "block.pyrotechnics", film: "block.film",
+  day_food: "block.dayFood", activities: "block.activities",
+  afterparty: "block.afterparty", custom: "block.custom",
+};
+
+export function blockTitle(type: string, title: string, lang: Lang): string {
+  const titleKey = `blockTitle.${type}` as TranslationKey;
+  const labelKey = BLOCK_LABEL_KEYS[type] as TranslationKey | undefined;
+  if (!translations[titleKey]) return title;
+  const known = [translations[titleKey].ru, translations[titleKey].en];
+  if (labelKey && translations[labelKey]) {
+    known.push(translations[labelKey].ru, translations[labelKey].en);
+  }
+  const normalized = title.trim().toLowerCase();
+  return known.some((k) => k.toLowerCase() === normalized) ? translations[titleKey][lang] : title;
+}
+
+export function blockTypeLabel(type: string, lang: Lang): string {
+  const key = BLOCK_LABEL_KEYS[type] as TranslationKey | undefined;
+  return key && translations[key] ? translations[key][lang] : type;
+}
 
 export function t(key: TranslationKey, lang: Lang): string {
   return translations[key]?.[lang] || key;

@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import { useLang, t, Lang } from "@/lib/i18n";
-import { useTheme } from "@/components/ThemeProvider";
+import { ThemeToggle, LogoutButton } from "@/components/HeaderButtons";
 import { Card, CardTitle, CardDescription } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -12,6 +12,8 @@ import { Modal } from "@/components/ui/Modal";
 import { Badge } from "@/components/ui/Badge";
 import { BLOCK_TYPES, BlockType } from "@/lib/blocks";
 import { TelegramAuthButton } from "@/components/TelegramAuthButton";
+import { JoinEventModal } from "@/components/JoinEventModal";
+import { EventAccessFields, AccessMode, EVENT_PASSWORD_MIN } from "@/components/EventAccess";
 
 interface TemplateData {
   id: string;
@@ -62,6 +64,8 @@ function blockTypeLabel(type: BlockType, lang: Lang) {
 
 interface EventData {
   id: string;
+  code: string | null;
+  hasPassword: boolean;
   title: string;
   description: string | null;
   startDate: string | null;
@@ -79,14 +83,14 @@ interface UserData {
 export default function HomePage() {
   const { user, isLoading } = useAuth();
   const { lang, setLang } = useLang();
-  const { theme, setTheme } = useTheme();
   const router = useRouter();
   const [tab, setTab] = useState<"events" | "users" | "settings">("events");
   const [events, setEvents] = useState<EventData[]>([]);
   const [users, setUsers] = useState<UserData[]>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [showAuth, setShowAuth] = useState(false);
-  const [pendingAction, setPendingAction] = useState<"create" | string | null>(null);
+  const [showJoin, setShowJoin] = useState(false);
+  const [pendingAction, setPendingAction] = useState<"create" | "join" | string | null>(null);
   const [deleteEventId, setDeleteEventId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState("");
 
@@ -100,9 +104,10 @@ export default function HomePage() {
     if (res.ok) setUsers(await res.json());
   }, []);
 
+  // Список зависит от пользователя: видны только свои тусовки.
   useEffect(() => {
     fetchEvents();
-  }, [fetchEvents]);
+  }, [fetchEvents, user?.userId]);
 
   useEffect(() => {
     if (tab === "users") fetchUsers();
@@ -114,6 +119,15 @@ export default function HomePage() {
       setShowAuth(true);
     } else {
       enterEvent(eventId);
+    }
+  }
+
+  function handleJoinClick() {
+    if (!user) {
+      setPendingAction("join");
+      setShowAuth(true);
+    } else {
+      setShowJoin(true);
     }
   }
 
@@ -147,6 +161,8 @@ export default function HomePage() {
     setShowAuth(false);
     if (pendingAction === "create") {
       setShowCreate(true);
+    } else if (pendingAction === "join") {
+      setShowJoin(true);
     } else if (pendingAction) {
       enterEvent(pendingAction);
     }
@@ -161,6 +177,31 @@ export default function HomePage() {
     );
   }
 
+  // Без аккаунта — только экран входа.
+  if (!user) {
+    return (
+      <div className="flex-1 flex flex-col">
+        <div className="max-w-4xl w-full mx-auto px-4 py-4 flex justify-end items-center gap-3">
+          <ThemeToggle />
+          <button
+            onClick={() => setLang(lang === "ru" ? "en" : "ru")}
+            className="px-2 py-1 text-xs font-medium rounded-[8px] bg-surface text-text-secondary hover:text-text-primary transition-colors"
+          >
+            {lang === "ru" ? "EN" : "RU"}
+          </button>
+        </div>
+        <div className="flex-1 flex items-center justify-center px-4 pb-20">
+          <Card className="w-full max-w-sm text-center">
+            <p className="text-5xl mb-3">🏕</p>
+            <h1 className="text-2xl font-bold text-text-primary">{t("app.title", lang)}</h1>
+            <p className="text-sm text-text-secondary mt-1 mb-6">{t("app.subtitle", lang)}</p>
+            <TelegramAuthButton mode="login" onDone={() => {}} />
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex-1">
       <header className="sticky top-0 z-30 bg-surface/80 backdrop-blur-xl border-b border-border-light">
@@ -170,13 +211,7 @@ export default function HomePage() {
             <p className="text-sm text-text-secondary">{t("app.subtitle", lang)}</p>
           </div>
           <div className="flex items-center gap-3">
-            <button
-              onClick={() => setTheme(theme === "light" ? "dark" : "light")}
-              className="px-2 py-1 text-base rounded-[8px] bg-surface text-text-secondary hover:text-text-primary transition-colors"
-              title={theme === "light" ? "Dark mode" : "Light mode"}
-            >
-              {theme === "light" ? "\u{263D}" : "\u{2600}"}
-            </button>
+            <ThemeToggle />
             <button
               onClick={() => setLang(lang === "ru" ? "en" : "ru")}
               className="px-2 py-1 text-xs font-medium rounded-[8px] bg-surface text-text-secondary hover:text-text-primary transition-colors"
@@ -189,14 +224,10 @@ export default function HomePage() {
                 {user.pin ? `#${user.pin}` : ""}
               </span>
             )}
-            {tab === "events" && (
-              <Button onClick={handleCreateClick} size="sm">
-                {t("event.new", lang)}
-              </Button>
-            )}
+            {tab === "events" && <LogoutButton />}
           </div>
         </div>
-        <div className="max-w-4xl mx-auto px-4 pb-2">
+        <div className="max-w-4xl mx-auto px-4 pb-2 flex items-center justify-between gap-3 flex-wrap">
           <nav className="flex gap-1 bg-surface rounded-[var(--radius-apple)] p-1 w-fit">
             <button
               onClick={() => setTab("events")}
@@ -229,6 +260,16 @@ export default function HomePage() {
               {t("tab.settings", lang)}
             </button>
           </nav>
+          {tab === "events" && (
+            <div className="flex items-center gap-2">
+              <Button onClick={handleJoinClick} size="sm" variant="secondary">
+                {t("join.button", lang)}
+              </Button>
+              <Button onClick={handleCreateClick} size="sm">
+                {t("event.new", lang)}
+              </Button>
+            </div>
+          )}
         </div>
       </header>
 
@@ -238,10 +279,18 @@ export default function HomePage() {
             {events.length === 0 ? (
               <div className="text-center py-20">
                 <p className="text-5xl mb-4">🏕</p>
-                <p className="text-lg text-text-secondary mb-4">
+                <p className="text-lg text-text-secondary mb-1">
                   {t("event.noEvents", lang)}
                 </p>
-                <Button onClick={handleCreateClick}>{t("event.createFirst", lang)}</Button>
+                <p className="text-sm text-text-secondary mb-5">
+                  {t("event.noEventsHint", lang)}
+                </p>
+                <div className="flex gap-2 justify-center flex-wrap">
+                  <Button onClick={handleCreateClick}>{t("event.createFirst", lang)}</Button>
+                  <Button onClick={handleJoinClick} variant="secondary">
+                    {t("join.button", lang)}
+                  </Button>
+                </div>
               </div>
             ) : (
               <div className="grid gap-4 sm:grid-cols-2">
@@ -256,12 +305,18 @@ export default function HomePage() {
                         <CardDescription>{event.description}</CardDescription>
                       )}
                       <div className="flex items-center gap-2 mt-3 flex-wrap">
+                        {event.code && (
+                          <Badge variant="default">
+                            № {event.code}
+                            {event.hasPassword ? " 🔒" : ""}
+                          </Badge>
+                        )}
                         <Badge variant="accent">
                           {event._count.participants} {t("event.participants", lang)}
                         </Badge>
                         {event.blocks.map((b, i) => (
                           <Badge key={i} variant="default">
-                            {BLOCK_TYPES[b.type as keyof typeof BLOCK_TYPES]?.label || b.type}
+                            {BLOCK_TYPES[b.type as BlockType] ? blockTypeLabel(b.type as BlockType, lang) : b.type}
                           </Badge>
                         ))}
                       </div>
@@ -330,6 +385,15 @@ export default function HomePage() {
           setPendingAction(null);
         }}
         onComplete={onAuthComplete}
+      />
+
+      <JoinEventModal
+        open={showJoin}
+        onClose={() => setShowJoin(false)}
+        onJoined={(eventId) => {
+          setShowJoin(false);
+          router.push(`/event/${eventId}/survey`);
+        }}
       />
 
       <CreateEventModal
@@ -500,128 +564,10 @@ function AuthModal({
   onClose: () => void;
   onComplete: () => void;
 }) {
-  const { login, register } = useAuth();
   const { lang } = useLang();
-  const [mode, setMode] = useState<"telegram" | "login" | "register">("telegram");
-  const [nickname, setNickname] = useState("");
-  const [pin, setPin] = useState("");
-  const [error, setError] = useState("");
-  const [newUser, setNewUser] = useState<{ nickname: string; pin: string } | null>(null);
-
-  async function handleLogin(e: React.FormEvent) {
-    e.preventDefault();
-    setError("");
-    const ok = await login(pin);
-    if (ok) onComplete();
-    else setError(t("auth.wrongPin", lang));
-  }
-
-  async function handleRegister(e: React.FormEvent) {
-    e.preventDefault();
-    setError("");
-    if (nickname.trim().length < 2) {
-      setError(t("auth.min2chars", lang));
-      return;
-    }
-    const result = await register(nickname.trim());
-    if (result.user) setNewUser({ nickname: result.user.nickname, pin: result.user.pin ?? "" });
-    else setError(result.error || t("auth.registerError", lang));
-  }
-
-  if (newUser) {
-    return (
-      <Modal open={open} onClose={onClose} title={t("auth.rememberPin", lang)}>
-        <div className="text-center">
-          <p className="text-3xl font-bold text-accent mb-2">
-            {newUser.nickname}#{newUser.pin}
-          </p>
-          <p className="text-sm text-text-secondary mb-6">
-            {t("auth.pinShownOnce", lang)}
-          </p>
-          <Button
-            onClick={() => {
-              setNewUser(null);
-              setNickname("");
-              setPin("");
-              onComplete();
-            }}
-          >
-            {t("auth.remembered", lang)}
-          </Button>
-        </div>
-      </Modal>
-    );
-  }
-
-  const legacyBack = (
-    <button
-      type="button"
-      className="text-sm text-text-secondary hover:underline"
-      onClick={() => { setMode("telegram"); setError(""); }}
-    >
-      {t("auth.backToTelegram", lang)}
-    </button>
-  );
-
   return (
-    <Modal open={open} onClose={onClose} title={mode === "register" ? t("auth.register", lang) : t("auth.login", lang)}>
-      {mode === "telegram" ? (
-        <div className="flex flex-col gap-4">
-          {open && <TelegramAuthButton mode="login" onDone={onComplete} />}
-          <button
-            type="button"
-            className="text-xs text-text-tertiary hover:underline"
-            onClick={() => { setMode("login"); setError(""); }}
-          >
-            {t("auth.otherWays", lang)}
-          </button>
-        </div>
-      ) : mode === "login" ? (
-        <form onSubmit={handleLogin} className="flex flex-col gap-4">
-          <Input
-            label={t("auth.pin", lang)}
-            value={pin}
-            onChange={(e) => setPin(e.target.value)}
-            placeholder="1234"
-            maxLength={4}
-            inputMode="numeric"
-            autoFocus
-          />
-          {error && <p className="text-sm text-destructive">{error}</p>}
-          <Button type="submit">{t("auth.enter", lang)}</Button>
-          <button
-            type="button"
-            className="text-sm text-accent hover:underline"
-            onClick={() => { setMode("register"); setError(""); }}
-          >
-            {t("auth.noAccount", lang)}
-          </button>
-          {legacyBack}
-        </form>
-      ) : (
-        <form onSubmit={handleRegister} className="flex flex-col gap-4">
-          <Input
-            label={t("auth.nickname", lang)}
-            value={nickname}
-            onChange={(e) => setNickname(e.target.value)}
-            placeholder="Иван Пупкин"
-            autoFocus
-          />
-          <p className="text-xs text-text-secondary">
-            {t("auth.chooseNickname", lang)} {t("auth.pinAutoGenerated", lang)}
-          </p>
-          {error && <p className="text-sm text-destructive">{error}</p>}
-          <Button type="submit">{t("auth.registerBtn", lang)}</Button>
-          <button
-            type="button"
-            className="text-sm text-accent hover:underline"
-            onClick={() => { setMode("login"); setError(""); }}
-          >
-            {t("auth.hasAccount", lang)}
-          </button>
-          {legacyBack}
-        </form>
-      )}
+    <Modal open={open} onClose={onClose} title={t("auth.login", lang)}>
+      {open && <TelegramAuthButton mode="login" onDone={onComplete} />}
     </Modal>
   );
 }
@@ -639,6 +585,8 @@ function CreateEventModal({
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [eventTypeId, setEventTypeId] = useState("");
+  const [accessMode, setAccessMode] = useState<AccessMode>("open");
+  const [password, setPassword] = useState("");
   const [templates, setTemplates] = useState<TemplateData[]>([]);
   const [error, setError] = useState("");
 
@@ -657,6 +605,10 @@ function CreateEventModal({
       setError(t("auth.min2chars", lang));
       return;
     }
+    if (accessMode === "password" && password.length < EVENT_PASSWORD_MIN) {
+      setError(t("access.passwordMin", lang));
+      return;
+    }
     const res = await fetch("/api/events", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -664,6 +616,7 @@ function CreateEventModal({
         title: title.trim(),
         description: description.trim() || undefined,
         eventTypeId: eventTypeId || undefined,
+        password: accessMode === "password" ? password : undefined,
       }),
     });
     if (res.ok) {
@@ -671,6 +624,8 @@ function CreateEventModal({
       setTitle("");
       setDescription("");
       setEventTypeId("");
+      setAccessMode("open");
+      setPassword("");
       onCreated(event.id);
     } else {
       setError(t("event.createError", lang));
@@ -684,7 +639,7 @@ function CreateEventModal({
           label={t("event.title", lang)}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="IX Турслёт"
+          placeholder={lang === "ru" ? "IX Турслёт" : "Summer camping trip"}
           autoFocus
         />
         <div className="flex flex-col gap-1.5">
@@ -716,6 +671,12 @@ function CreateEventModal({
             ))}
           </select>
         </div>
+        <EventAccessFields
+          mode={accessMode}
+          onModeChange={setAccessMode}
+          password={password}
+          onPasswordChange={setPassword}
+        />
         {error && <p className="text-sm text-destructive">{error}</p>}
         <Button type="submit">{t("event.create", lang)}</Button>
       </form>
