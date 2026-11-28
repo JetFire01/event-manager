@@ -3,11 +3,15 @@ import { prisma } from "@/lib/db";
 import { getCurrentUser, hashPin } from "@/lib/auth";
 
 export async function GET() {
+  if (!(await getCurrentUser())) {
+    return NextResponse.json([]);
+  }
   const users = await prisma.user.findMany({
     orderBy: { createdAt: "desc" },
     select: {
       id: true,
       nickname: true,
+      telegramUsername: true,
       createdAt: true,
     },
   });

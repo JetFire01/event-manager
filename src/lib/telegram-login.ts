@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import { prisma } from "@/lib/db";
 import { TgUser, tgDisplayName } from "@/lib/telegram";
+import { applyInvites } from "@/lib/invites";
 
 export const TG_LOGIN_TTL_MS = 10 * 60 * 1000;
 
@@ -47,8 +48,17 @@ export async function confirmTelegramLogin(
   if (login.expiresAt < new Date()) return { ok: false, reason: "expired" };
 
   const telegramId = String(from.id);
-  const telegramUsername = from.username ?? null;
+  const telegramUsername = from.username ? from.username.toLowerCase() : null;
   const existing = await prisma.user.findUnique({ where: { telegramId } });
+
+  // @username в Telegram уникален: если он висит на другом аккаунте,
+  // значит там он устарел (человек сменил username) — снимаем.
+  if (telegramUsername) {
+    await prisma.user.updateMany({
+      where: { telegramUsername, NOT: { telegramId } },
+      data: { telegramUsername: null },
+    });
+  }
 
   // Привязка Telegram к уже существующему (PIN-)аккаунту.
   if (login.linkUserId) {
@@ -63,6 +73,7 @@ export async function confirmTelegramLogin(
       where: { id: login.linkUserId },
       data: { telegramId, telegramUsername },
     });
+    await applyInvites(user.id, telegramUsername);
     await prisma.telegramLogin.update({
       where: { id: token },
       data: { status: "confirmed", userId: user.id },
@@ -80,6 +91,7 @@ export async function confirmTelegramLogin(
         data: { nickname: tgDisplayName(from), telegramId, telegramUsername },
       });
 
+  await applyInvites(user.id, telegramUsername);
   await prisma.telegramLogin.update({
     where: { id: token },
     data: { status: "confirmed", userId: user.id },

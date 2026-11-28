@@ -12,6 +12,7 @@ services:
       - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET to a long random string}
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
       - APP_URL=${APP_URL:-}
+      - ADMIN_TELEGRAM_IDS=${ADMIN_TELEGRAM_IDS:-}
     restart: unless-stopped
 
 volumes:

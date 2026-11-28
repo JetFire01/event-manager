@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { isAdminTelegramId } from "@/lib/admin";
 
 export async function GET() {
   const session = await getCurrentUser();
@@ -22,6 +23,7 @@ export async function GET() {
       nickname: user.nickname,
       telegramLinked: !!user.telegramId,
       telegramUsername: user.telegramUsername,
+      isAdmin: isAdminTelegramId(user.telegramId),
     },
   });
 }

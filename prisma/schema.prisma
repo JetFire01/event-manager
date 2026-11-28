@@ -13,6 +13,8 @@ model User {
   // Старый вход по PIN — оставлен для аккаунтов без Telegram.
   pinHash          String?
   telegramId       String?  @unique
+  // @username в Telegram, хранится в нижнем регистре. Уникальность
+  // поддерживается в коде: при входе он снимается с устаревших аккаунтов.
   telegramUsername String?
   createdAt        DateTime @default(now())
 
@@ -20,7 +22,8 @@ model User {
   purchases    Purchase[]
   claims       Claim[]
 
-  @@unique([nickname, pinHash])
+  // Ники могут повторяться — различаем людей по @username в Telegram.
+  @@index([telegramUsername])
 }
 
 model Event {
@@ -42,6 +45,7 @@ model Event {
   blocks       Block[]
   participants Participant[]
   purchases    Purchase[]
+  invites      EventInvite[]
   eventType    EventTemplate? @relation(fields: [eventTypeId], references: [id], onDelete: SetNull)
 
   @@index([eventTypeId])
@@ -168,4 +172,19 @@ model TelegramLogin {
   error            String?
   createdAt        DateTime @default(now())
   expiresAt        DateTime
+}
+
+// Приглашение по @username для того, кто ещё не входил в Tusovka.
+// Когда человек войдёт через Telegram с этим @username — станет участником.
+model EventInvite {
+  id               String   @id @default(cuid())
+  eventId          String
+  telegramUsername String
+  invitedBy        String
+  createdAt        DateTime @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, telegramUsername])
+  @@index([telegramUsername])
 }

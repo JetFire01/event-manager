@@ -10,6 +10,8 @@ export interface AuthUser {
   pin?: string;
   telegramLinked?: boolean;
   telegramUsername?: string | null;
+  // Системный админ (Telegram ID в ADMIN_TELEGRAM_IDS) — видит вкладку «Админка».
+  isAdmin?: boolean;
 }
 
 interface AuthContextType {

@@ -53,6 +53,7 @@ DATABASE_URL="file:./data/eventmanager.db" npm run dev
 | `TELEGRAM_BOT_TOKEN` | Recommended | Bot token from @BotFather. Enables "Log in with Telegram"; the bot runs inside the app via long polling, so the server only needs outbound access to `api.telegram.org`. |
 | `TELEGRAM_BOT_USERNAME` | Optional | Bot username. If omitted, it is fetched with `getMe`. |
 | `APP_URL` | Optional | App address shown by the bot on a plain `/start`, e.g. `https://pi.your-tailnet.ts.net`. |
+| `ADMIN_TELEGRAM_IDS` | Optional | Comma-separated Telegram user IDs of system admins. They get an "Admin" tab listing all events (summary only) with the ability to delete them. |
 | `LEGACY_PIN_AUTH` | Optional | Set to `1` to re-enable the old PIN login/registration (off by default). |
 | `GEMINI_API_KEY` | Optional | Enables AI shopping list generation. Without it, the rest of the app can be used normally. |
 | `GEMINI_MODEL` | Optional | Gemini model name. Defaults to `gemini-2.5-flash`. |

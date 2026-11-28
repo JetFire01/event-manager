@@ -54,3 +54,9 @@ dev.db
 server tusovka.txt
 .claude/settings.local.json
 /archive/
+
+# IDE
+.idea/
+
+# Личная памятка владельца (план и контекст для Claude Code)
+/docs/ROADMAP.md

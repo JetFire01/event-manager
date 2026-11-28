@@ -13,6 +13,8 @@ import { Badge } from "@/components/ui/Badge";
 import { BLOCK_TYPES, BlockType } from "@/lib/blocks";
 import { TelegramAuthButton } from "@/components/TelegramAuthButton";
 import { JoinEventModal } from "@/components/JoinEventModal";
+import { PeoplePicker, PickedPerson } from "@/components/PeoplePicker";
+import { AdminTab } from "@/components/AdminTab";
 import { EventAccessFields, AccessMode, EVENT_PASSWORD_MIN } from "@/components/EventAccess";
 
 interface TemplateData {
@@ -77,6 +79,7 @@ interface EventData {
 interface UserData {
   id: string;
   nickname: string;
+  telegramUsername: string | null;
   createdAt: string;
 }
 
@@ -84,7 +87,7 @@ export default function HomePage() {
   const { user, isLoading } = useAuth();
   const { lang, setLang } = useLang();
   const router = useRouter();
-  const [tab, setTab] = useState<"events" | "users" | "settings">("events");
+  const [tab, setTab] = useState<"events" | "users" | "settings" | "admin">("events");
   const [events, setEvents] = useState<EventData[]>([]);
   const [users, setUsers] = useState<UserData[]>([]);
   const [showCreate, setShowCreate] = useState(false);
@@ -259,6 +262,18 @@ export default function HomePage() {
             >
               {t("tab.settings", lang)}
             </button>
+            {user.isAdmin && (
+              <button
+                onClick={() => setTab("admin")}
+                className={`px-4 py-1.5 text-sm font-medium rounded-[10px] transition-all ${
+                  tab === "admin"
+                    ? "bg-surface-card text-text-primary shadow-sm"
+                    : "text-text-secondary hover:text-text-primary"
+                }`}
+              >
+                {t("tab.admin2", lang)}
+              </button>
+            )}
           </nav>
           {tab === "events" && (
             <div className="flex items-center gap-2">
@@ -341,6 +356,8 @@ export default function HomePage() {
         {tab === "users" && (
           <UsersTab users={users} onUpdate={fetchUsers} />
         )}
+
+        {tab === "admin" && user.isAdmin && <AdminTab />}
 
         {tab === "settings" && (
           <SettingsTab
@@ -515,10 +532,8 @@ function UsersTab({
               <>
                 <div>
                   <span className="font-medium text-sm">{u.nickname}</span>
-                  {currentUser?.userId === u.id && currentUser.telegramLinked && (
-                    <span className="text-xs text-[#229ED9] ml-2" title={t("users.telegramLinked", lang)}>
-                      ✈︎ {currentUser.telegramUsername ? `@${currentUser.telegramUsername}` : "Telegram"}
-                    </span>
+                  {u.telegramUsername && (
+                    <span className="text-xs text-[#229ED9] ml-2">@{u.telegramUsername}</span>
                   )}
                   <span className="text-xs text-text-tertiary ml-2">
                     {new Date(u.createdAt).toLocaleDateString(lang === "ru" ? "ru-RU" : "en-US")}
@@ -586,6 +601,7 @@ function CreateEventModal({
   const [description, setDescription] = useState("");
   const [eventTypeId, setEventTypeId] = useState("");
   const [accessMode, setAccessMode] = useState<AccessMode>("open");
+  const [people, setPeople] = useState<PickedPerson[]>([]);
   const [password, setPassword] = useState("");
   const [templates, setTemplates] = useState<TemplateData[]>([]);
   const [error, setError] = useState("");
@@ -617,6 +633,7 @@ function CreateEventModal({
         description: description.trim() || undefined,
         eventTypeId: eventTypeId || undefined,
         password: accessMode === "password" ? password : undefined,
+        invite: people.map((p) => p.username),
       }),
     });
     if (res.ok) {
@@ -626,9 +643,11 @@ function CreateEventModal({
       setEventTypeId("");
       setAccessMode("open");
       setPassword("");
+      setPeople([]);
       onCreated(event.id);
     } else {
-      setError(t("event.createError", lang));
+      const data = await res.json().catch(() => ({}));
+      setError(data.error || t("event.createError", lang));
     }
   }
 
@@ -671,6 +690,7 @@ function CreateEventModal({
             ))}
           </select>
         </div>
+        <PeoplePicker value={people} onChange={setPeople} />
         <EventAccessFields
           mode={accessMode}
           onModeChange={setAccessMode}

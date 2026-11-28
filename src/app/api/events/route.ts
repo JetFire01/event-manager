@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { BLOCK_TYPES, BlockType } from "@/lib/blocks";
 import { generateUniqueCode, hashPassword, validatePassword } from "@/lib/event-access";
+import { addPeopleToEvent, normalizeUsername } from "@/lib/invites";
 
 // Список ивентов — только те, где пользователь участник.
 // Чужие ивенты не видны: к ним присоединяются по номеру (/api/events/join).
@@ -33,7 +34,21 @@ export async function POST(request: NextRequest) {
   }
 
   const body = await request.json();
-  const { title, description, startDate, endDate, numDays, eventTypeId, password } = body;
+  const { title, description, startDate, endDate, numDays, eventTypeId, password, invite } = body;
+
+  // Участники по @username в Telegram
+  const rawInvites: unknown[] = Array.isArray(invite) ? invite : [];
+  if (rawInvites.length > 50) {
+    return NextResponse.json({ error: "Слишком много участников за раз" }, { status: 400 });
+  }
+  const invalid = rawInvites.filter((u) => !normalizeUsername(u));
+  if (invalid.length) {
+    return NextResponse.json(
+      { error: `Некорректный @username: ${invalid.map(String).join(", ")}` },
+      { status: 400 }
+    );
+  }
+  const usernames = rawInvites.map((u) => normalizeUsername(u)!);
 
   // Пустой пароль — открытый ивент (присоединиться можно по одному номеру).
   let passwordHash: string | null = null;
@@ -139,6 +154,10 @@ export async function POST(request: NextRequest) {
     return created;
   });
 
+  const invites = usernames.length
+    ? await addPeopleToEvent(event.id, usernames, user.userId)
+    : [];
+
   const { passwordHash: _hash, ...created } = event;
-  return NextResponse.json({ ...created, hasPassword: !!_hash }, { status: 201 });
+  return NextResponse.json({ ...created, hasPassword: !!_hash, invites }, { status: 201 });
 }
