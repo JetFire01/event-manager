@@ -16,7 +16,9 @@ export const AUTH_COOKIE = "auth-token";
 export const authCookieOptions = {
   httpOnly: true,
   sameSite: "lax" as const,
-  secure: process.env.NODE_ENV === "production",
+  // COOKIE_SECURE=0 — временный режим без HTTPS (доступ по http в домашней сети).
+  secure:
+    process.env.NODE_ENV === "production" && process.env.COOKIE_SECURE !== "0",
   // Сессия на год — чтобы логиниться приходилось редко.
   maxAge: 60 * 60 * 24 * 365,
   path: "/",

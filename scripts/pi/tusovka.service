@@ -1,0 +1,23 @@
+[Unit]
+Description=Tusovka
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=tusovka
+Group=tusovka
+WorkingDirectory=/opt/tusovka/current
+EnvironmentFile=/etc/tusovka/tusovka.env
+# Необязательный режим домашней сети (http без VPN): перекрывает настройки выше.
+EnvironmentFile=-/etc/tusovka/lan.env
+ExecStart=/opt/tusovka/node/bin/node --max-old-space-size=256 server.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/tusovka
+
+[Install]
+WantedBy=multi-user.target

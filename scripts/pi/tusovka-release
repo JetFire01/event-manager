@@ -1,0 +1,49 @@
+#!/bin/bash
+# Запускается на Pi через sudo из scripts/deploy.sh:
+#   tusovka-release <имя релиза>
+# Останавливает сервис, копирует базу, применяет миграции, переключает релиз.
+set -euo pipefail
+
+NAME="${1:-}"
+[[ "$NAME" =~ ^[0-9]{8}-[0-9]{6}$ ]] || { echo "Неверное имя релиза" >&2; exit 1; }
+REL="/opt/tusovka/releases/$NAME"
+[[ -f "$REL/server.js" ]] || { echo "Нет релиза $REL" >&2; exit 1; }
+DB=/var/lib/tusovka/tusovka.db
+NODE=/opt/tusovka/node/bin/node
+AS=(runuser -u tusovka --)
+
+systemctl stop tusovka
+# Что бы ни случилось дальше — сервис поднимаем обратно.
+trap 'systemctl start tusovka' EXIT
+
+if [[ -f "$DB" ]]; then
+  "${AS[@]}" mkdir -p /var/lib/tusovka/backups
+  for s in "" -wal -shm; do
+    [[ -f "$DB$s" ]] && "${AS[@]}" cp -p "$DB$s" "/var/lib/tusovka/backups/$NAME.db$s"
+  done
+  # Храним копии базы от пяти последних деплоев.
+  cd /var/lib/tusovka/backups
+  ls -1 | grep -E '^[0-9]{8}-[0-9]{6}\.db$' | sort -r | tail -n +6 |
+    while read -r f; do "${AS[@]}" rm -f "$f" "$f-wal" "$f-shm"; done
+fi
+
+cd /opt/tusovka/migrate
+"${AS[@]}" env DATABASE_URL="file:$DB" CHECKPOINT_DISABLE=1 HOME=/var/lib/tusovka \
+  "$NODE" node_modules/prisma/build/index.js migrate deploy
+
+PREV="$(readlink -f /opt/tusovka/current || true)"
+ln -sfn "$REL" /opt/tusovka/current.new
+mv -Tf /opt/tusovka/current.new /opt/tusovka/current
+trap - EXIT
+systemctl start tusovka
+
+for _ in $(seq 1 40); do
+  if curl -sf -o /dev/null http://127.0.0.1:3000/; then
+    echo "Релиз $NAME запущен"
+    exit 0
+  fi
+  sleep 1
+done
+echo "Сервис не отвечает. Прошлый релиз: ${PREV:-нет}" >&2
+journalctl -u tusovka -n 30 --no-pager >&2
+exit 1
