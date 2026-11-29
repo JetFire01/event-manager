@@ -226,10 +226,7 @@ export default function HomePage() {
               {lang === "ru" ? "EN" : "RU"}
             </button>
             {user && (
-              <span className="text-sm text-text-secondary">
-                {user.nickname}
-                {user.pin ? `#${user.pin}` : ""}
-              </span>
+              <span className="text-sm text-text-secondary">{user.nickname}</span>
             )}
             {tab === "events" && <LogoutButton />}
           </div>

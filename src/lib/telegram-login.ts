@@ -60,7 +60,7 @@ export async function confirmTelegramLogin(
     });
   }
 
-  // Привязка Telegram к уже существующему (PIN-)аккаунту.
+  // Привязка Telegram к уже существующему аккаунту.
   if (login.linkUserId) {
     if (existing && existing.id !== login.linkUserId) {
       await prisma.telegramLogin.update({

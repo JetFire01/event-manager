@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { getCurrentUser, hashPin } from "@/lib/auth";
+import { getCurrentUser } from "@/lib/auth";
 
 export async function GET() {
   if (!(await getCurrentUser())) {
@@ -26,7 +26,7 @@ export async function PATCH(request: NextRequest) {
   }
 
   const body = await request.json();
-  const { userId, nickname, newPin } = body;
+  const { userId, nickname } = body;
 
   if (!userId) {
     return NextResponse.json({ error: "userId обязателен" }, { status: 400 });
@@ -48,26 +48,6 @@ export async function PATCH(request: NextRequest) {
       );
     }
     updateData.nickname = nickname.trim();
-  }
-
-  if (newPin !== undefined) {
-    if (typeof newPin !== "string" || !/^\d{4}$/.test(newPin)) {
-      return NextResponse.json(
-        { error: "PIN должен содержать 4 цифры" },
-        { status: 400 }
-      );
-    }
-    const pinHash = await hashPin(newPin);
-    const existing = await prisma.user.findFirst({
-      where: { pinHash, id: { not: userId } },
-    });
-    if (existing) {
-      return NextResponse.json(
-        { error: "Этот PIN уже занят, выберите другой" },
-        { status: 409 }
-      );
-    }
-    updateData.pinHash = pinHash;
   }
 
   const user = await prisma.user.update({
