@@ -60,3 +60,5 @@ server tusovka.txt
 
 # Личная памятка владельца (план и контекст для Claude Code)
 /docs/ROADMAP.md
+*.swp
+/docs/TEST-NOTES.md
