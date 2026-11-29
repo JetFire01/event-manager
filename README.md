@@ -29,8 +29,8 @@ A self-hosted event planning and expense coordination app for trips, camping wee
 ## Run locally
 
 ```bash
-git clone https://github.com/JetFire01/Tusovka.git
-cd Tusovka
+git clone https://github.com/JetFire01/event-manager.git
+cd event-manager
 npm install
 npm run setup
 npm run dev
