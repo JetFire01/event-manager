@@ -14,6 +14,7 @@ import {
   getEventDayDates,
 } from "@/lib/blocks";
 import { MealCell, groupMenuItems } from "@/components/MenuBlock";
+import { passengerSeats, tentSpots } from "@/lib/seats";
 import { useLang, t, blockTitle } from "@/lib/i18n";
 
 interface BlockData {
@@ -243,11 +244,12 @@ export default function SurveyPage() {
     claimType: string,
     data?: Record<string, unknown>
   ) {
-    await fetch(`/api/events/${eventId}/claims`, {
+    const res = await fetch(`/api/events/${eventId}/claims`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ blockItemId, claimType, data }),
     });
+    if (res.status === 409) setConflictNotice(t("survey.seatsTaken", lang));
     fetchData();
   }
 
@@ -556,7 +558,7 @@ function BlockSurvey({
               const bookedSeats = item.claims.filter(
                 (c) => c.claimType === "book_seat"
               ).length;
-              const available = (data.totalSeats || 4) - 1 - bookedSeats;
+              const available = passengerSeats(data) - bookedSeats;
               const myBooking = item.claims.find(
                 (c) => c.claimType === "book_seat" && c.user.id === userId
               );
@@ -659,7 +661,7 @@ function BlockSurvey({
             const bookedSpots = item.claims.filter(
               (c) => c.claimType === "book_spot"
             ).length;
-            const available = (data.totalSeats || 2) - bookedSpots;
+            const available = tentSpots(data) - bookedSpots;
             const myBooking = item.claims.find(
               (c) => c.claimType === "book_spot" && c.user.id === userId
             );

@@ -250,6 +250,7 @@ const translations = {
   "survey.freeSpots": { ru: "свободных мест", en: "free spots" },
   "survey.noSpots": { ru: "Мест нет", en: "No spots" },
   "survey.sit": { ru: "Сесть", en: "Join" },
+  "survey.seatsTaken": { ru: "Свободных мест здесь больше нет", en: "No free spots left here" },
   "survey.cancelSeat": { ru: "Отменить", en: "Cancel" },
   "survey.chooseTent": { ru: "Выберите палатку", en: "Choose a tent" },
   "survey.take": { ru: "Занять", en: "Take" },

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { isParticipant } from "@/lib/event-access";
+import { claimLimit } from "@/lib/seats";
 
 export async function POST(
   request: NextRequest,
@@ -28,30 +29,44 @@ export async function POST(
 
   const blockItem = await prisma.blockItem.findUnique({
     where: { id: blockItemId },
-    select: { block: { select: { eventId: true } } },
+    select: { data: true, block: { select: { eventId: true, type: true } } },
   });
   if (!blockItem || blockItem.block.eventId !== eventId) {
     return NextResponse.json({ error: "Позиция не найдена" }, { status: 404 });
   }
 
-  const claim = await prisma.claim.upsert({
-    where: {
-      blockItemId_userId_claimType: {
+  const limit = claimLimit(blockItem.block.type, claimType, JSON.parse(blockItem.data));
+
+  // Подсчёт мест и запись — в одной транзакции, иначе двое разом займут последнее место.
+  const claim = await prisma.$transaction(async (tx) => {
+    if (limit !== null) {
+      const others = await tx.claim.count({
+        where: { blockItemId, claimType, userId: { not: user.userId } },
+      });
+      if (others >= limit) return null;
+    }
+    return tx.claim.upsert({
+      where: {
+        blockItemId_userId_claimType: {
+          blockItemId,
+          userId: user.userId,
+          claimType,
+        },
+      },
+      create: {
         blockItemId,
         userId: user.userId,
         claimType,
+        data: data ? JSON.stringify(data) : "{}",
       },
-    },
-    create: {
-      blockItemId,
-      userId: user.userId,
-      claimType,
-      data: data ? JSON.stringify(data) : "{}",
-    },
-    update: {
-      data: data ? JSON.stringify(data) : "{}",
-    },
+      update: {
+        data: data ? JSON.stringify(data) : "{}",
+      },
+    });
   });
+  if (!claim) {
+    return NextResponse.json({ error: "Свободных мест нет" }, { status: 409 });
+  }
 
   return NextResponse.json(claim);
 }
