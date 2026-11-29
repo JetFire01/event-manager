@@ -13,20 +13,15 @@ export function isTelegramConfigured(): boolean {
 
 // Без таймаута зависшее соединение держит запрос около 5 минут.
 const DEFAULT_TIMEOUT_MS = 15_000;
+const UPLOAD_TIMEOUT_MS = 120_000;
 
-export async function tg<T = unknown>(
-  method: string,
-  params: Record<string, unknown> = {},
-  signal?: AbortSignal
-): Promise<T> {
+async function call<T>(method: string, init: RequestInit): Promise<T> {
   const token = getBotToken();
   if (!token) throw new Error("TELEGRAM_BOT_TOKEN не задан");
 
   const res = await fetch(`${API_BASE}/bot${token}/${method}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(params),
-    signal: signal ?? AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+    ...init,
   });
   const data = (await res.json()) as {
     ok: boolean;
@@ -40,6 +35,32 @@ export async function tg<T = unknown>(
     throw err;
   }
   return data.result as T;
+}
+
+export async function tg<T = unknown>(
+  method: string,
+  params: Record<string, unknown> = {},
+  signal?: AbortSignal
+): Promise<T> {
+  return call<T>(method, {
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+    signal: signal ?? AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+  });
+}
+
+// Отправка файла (multipart/form-data). Лимит Telegram для ботов — 50 МБ.
+export async function tgUpload<T = unknown>(
+  method: string,
+  params: Record<string, string>,
+  field: string,
+  file: Blob,
+  filename: string
+): Promise<T> {
+  const body = new FormData();
+  for (const [key, value] of Object.entries(params)) body.set(key, value);
+  body.set(field, file, filename);
+  return call<T>(method, { body, signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS) });
 }
 
 // Имя бота нужно для ссылки t.me/<bot>?start=...; узнаём его один раз через getMe.

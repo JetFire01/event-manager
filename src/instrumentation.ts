@@ -7,5 +7,8 @@ export async function register() {
 
     const { startTelegramBot } = await import("@/lib/telegram-bot");
     startTelegramBot();
+
+    const { startBackups } = await import("@/lib/backup");
+    startBackups();
   }
 }

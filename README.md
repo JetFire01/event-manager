@@ -82,6 +82,7 @@ For local development, you can place variables in `.env` in the project root. Do
 
 - Participants log in with Telegram: the site opens the bot, the user taps "Confirm", and the browser receives a one-year session.
 - Event data is stored in SQLite. Anyone who can access a shared instance may be able to interact with its events; deploy it only on a network you intend to share with participants.
+- In production, the bot sends a copy of the SQLite database to the first ID in `ADMIN_TELEGRAM_IDS` on first start and then every 30 days. The file contains personal data of all participants; it is not encrypted. To restore, stop the app, replace the database file (and remove its `-wal`/`-shm` files), and start the app.
 - AI shopping list generation sends menu and event planning context to the configured Google Gemini API when requested.
 
 ## License
