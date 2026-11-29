@@ -77,6 +77,7 @@ For local development, you can place variables in `.env` in the project root. Do
 | `npm run build` | Build the production app. |
 | `npm run start` | Start the production Next.js server. |
 | `npm run lint` | Run ESLint. |
+| `npm test` | Build the app in a separate folder and run API tests on a temporary database with a fake Telegram server (run `npm install` first). |
 
 ## Notes
 

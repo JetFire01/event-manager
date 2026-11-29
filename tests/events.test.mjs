@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import { before, test } from "node:test";
+import { addBlock, addItem, createApp, createEvent, people, waitFor } from "./helpers.mjs";
+
+const app = await createApp();
+let owner, anna, boris, gosha, event;
+
+before(async () => {
+  await app.start();
+  owner = await app.login(people.owner);
+  anna = await app.login(people.anna);
+  gosha = await app.login(people.gosha);
+});
+
+test("создание тусовки с приглашениями", async () => {
+  event = await createEvent(owner, {
+    startDate: "2026-12-05",
+    endDate: "2026-12-07",
+    numDays: 3,
+    invite: ["@anna_test", "Boris_Test"],
+  });
+  assert.match(event.code, /^\d{6}$/);
+  assert.deepEqual(event.invites.map((i) => i.status), ["added", "invited"]);
+});
+
+test("бот пишет добавленному участнику", () =>
+  waitFor("сообщение от бота", () =>
+    app.telegram.messages.some((m) => String(m.chat_id) === "1002" && /добавили/.test(m.text))
+  ));
+
+test("приглашение по @username срабатывает при первом входе", async () => {
+  boris = await app.login(people.boris);
+  const events = (await boris.get("/api/events")).json;
+  assert.ok(events.some((e) => e.id === event.id));
+});
+
+test("посторонний не видит тусовку в списке", async () => {
+  assert.deepEqual((await gosha.get("/api/events")).json, []);
+});
+
+const closedRoutes = [
+  ["GET", ""],
+  ["PATCH", "", { title: "Взлом" }],
+  ["DELETE", ""],
+  ["GET", "/sync"],
+  ["POST", "/blocks", { type: "food", title: "Взлом", config: {} }],
+  ["PATCH", "/blocks", {}],
+  ["POST", "/blocks/any/items", { name: "Взлом", data: {} }],
+  ["PATCH", "/blocks/any/items", {}],
+  ["DELETE", "/blocks/any/items"],
+  ["PUT", "/responses", { attending: "yes" }],
+  ["POST", "/claims", { blockItemId: "any", claimType: "bring" }],
+  ["DELETE", "/claims?claimId=any"],
+  ["POST", "/purchases", {}],
+  ["DELETE", "/purchases?purchaseId=any"],
+  ["POST", "/participants", {}],
+  ["POST", "/ai-shopping-list", {}],
+  ["PUT", "/access", { open: true }],
+];
+for (const [method, path, body] of closedRoutes) {
+  test(`закрыто для чужих: ${method} /api/events/[id]${path}`, async () => {
+    assert.equal((await app.client().call(method, event.url + path, body)).status, 401);
+    assert.equal((await gosha.call(method, event.url + path, body)).status, 403);
+  });
+}
+
+test("пароль меняет только создатель", async () => {
+  const set = await owner.put(`${event.url}/access`, { password: "secret12" });
+  assert.equal(set.status, 200);
+  assert.equal(set.json.hasPassword, true);
+  assert.equal((await anna.put(`${event.url}/access`, { open: true })).status, 403);
+});
+
+test("присоединение по номеру и паролю", async () => {
+  const join = (body) => gosha.post("/api/events/join", body);
+  const asked = await join({ code: event.code });
+  assert.equal(asked.status, 401);
+  assert.equal(asked.json.passwordRequired, true);
+  assert.equal((await join({ code: event.code, password: "bad12345" })).status, 403);
+  assert.equal((await gosha.get(event.url)).status, 403);
+  assert.equal((await join({ code: event.code, password: "secret12" })).status, 201);
+  assert.equal((await gosha.get(event.url)).status, 200);
+  assert.equal((await join({ code: event.code })).json.alreadyMember, true);
+});
+
+test("неверный и несуществующий номер", async () => {
+  assert.equal((await gosha.post("/api/events/join", { code: "12" })).status, 400);
+  const other = event.code === "000000" ? "111111" : "000000";
+  assert.equal((await gosha.post("/api/events/join", { code: other })).status, 404);
+});
+
+test("перебор номеров блокируется", async () => {
+  let last;
+  for (let i = 0; i < 16; i++) last = await gosha.post("/api/events/join", { code: "12" });
+  assert.equal(last.status, 429);
+});
+
+test("опросник сохраняется, устаревшая версия отклоняется", async () => {
+  const blockId = await addBlock(owner, event, "date_place", {
+    startDate: "2026-12-05",
+    endDate: "2026-12-07",
+  });
+  const response = { startDate: "2026-12-05", endDate: "2026-12-07" };
+  for (const client of [owner, anna, boris, gosha]) {
+    assert.equal((await client.put(`${event.url}/responses`, { attending: "yes", arrivalDay: 1 })).status, 200);
+    const saved = await client.put(`${event.url}/responses`, { blockId, response, expectedVersion: 0 });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.json.version, 1);
+  }
+  const stale = await anna.put(`${event.url}/responses`, { blockId, response, expectedVersion: 0 });
+  assert.equal(stale.status, 409);
+  const fresh = await anna.put(`${event.url}/responses`, { blockId, response, expectedVersion: 1 });
+  assert.equal(fresh.status, 200);
+});
+
+test("снаряжение: чужую заявку снимает только её автор или создатель", async () => {
+  const blockId = await addBlock(owner, event, "equipment");
+  const itemId = await addItem(anna, event, blockId, "Котёл", { itemMode: "bring" });
+  const claim = () => anna.post(`${event.url}/claims`, { blockItemId: itemId, claimType: "bring" });
+  const first = await claim();
+  assert.equal(first.status, 200);
+  const url = (id) => `${event.url}/claims?claimId=${id}`;
+  assert.equal((await boris.del(url(first.json.id))).status, 403);
+  assert.equal((await anna.del(url(first.json.id))).status, 200);
+  const second = await claim();
+  assert.equal((await owner.del(url(second.json.id))).status, 200);
+});
+
+test("участник не может удалить тусовку", async () => {
+  assert.equal((await anna.del(event.url)).status, 403);
+  assert.equal((await owner.get(event.url)).status, 200);
+});
+
+test("ответ API не содержит пароля и Telegram ID", async () => {
+  const { text } = await anna.get(event.url);
+  assert.doesNotMatch(text, /passwordHash|telegramId/);
+});
+
+test("некорректные данные дают 400, а не падение", async () => {
+  const blockId = await addBlock(owner, event, "food");
+  const cases = [
+    ["POST", "/api/events", { title: 123 }],
+    ["POST", "/api/events", { title: "abc", description: 5 }],
+    ["POST", `${event.url}/blocks/${blockId}/items`, {}],
+    ["PUT", `${event.url}/responses`, { attending: { a: 1 } }],
+  ];
+  for (const [method, path, body] of cases) {
+    const res = await owner.call(method, path, body);
+    assert.equal(res.status, 400, `${method} ${JSON.stringify(body)}: ${res.status}`);
+  }
+});
+
+test("создатель удаляет тусовку", async () => {
+  assert.equal((await owner.del(event.url)).status, 200);
+  assert.notEqual((await owner.get(event.url)).status, 200);
+  assert.deepEqual((await anna.get("/api/events")).json, []);
+});
