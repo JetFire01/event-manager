@@ -1,0 +1,32 @@
+# Сборка и тесты после каждого пуша. Секреты не нужны, на Pi ничего не выкладывается.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22 # как на Pi
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+        env:
+          TUSOVKA_BUILD_DIR: ${{ runner.temp }}/tusovka-build
+          NEXT_TELEMETRY_DISABLED: "1"
