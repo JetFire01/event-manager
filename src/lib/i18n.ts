@@ -110,6 +110,7 @@ const translations = {
   "access.code": { ru: "Номер тусовки", en: "Event number" },
   "access.shareHint": { ru: "Отправьте номер друзьям — они нажмут «Присоединиться к тусовке» на главной.", en: "Send the number to friends — they tap “Join an event” on the home page." },
   "access.copy": { ru: "Скопировать", en: "Copy" },
+  "auth.unavailable": { ru: "Сервер не отвечает, пробуем ещё раз…", en: "The server is not responding, retrying…" },
   "access.copied": { ru: "Скопировано", en: "Copied" },
   "access.save": { ru: "Сохранить", en: "Save" },
   "access.saved": { ru: "Сохранено", en: "Saved" },

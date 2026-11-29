@@ -68,6 +68,7 @@ interface EventData {
   id: string;
   code: string | null;
   hasPassword: boolean;
+  createdBy: string;
   title: string;
   description: string | null;
   startDate: string | null;
@@ -205,6 +206,9 @@ export default function HomePage() {
     );
   }
 
+  // У админа четыре вкладки — на телефоне обычный размер не помещается.
+  const tabSize = user.isAdmin ? "px-2 text-xs sm:px-4 sm:text-sm" : "px-4 text-sm";
+
   return (
     <div className="flex-1">
       <header className="sticky top-0 z-30 bg-surface/80 backdrop-blur-xl border-b border-border-light">
@@ -234,7 +238,7 @@ export default function HomePage() {
           <nav className="flex gap-1 bg-surface rounded-[var(--radius-apple)] p-1 w-fit">
             <button
               onClick={() => setTab("events")}
-              className={`px-4 py-1.5 text-sm font-medium rounded-[10px] transition-all ${
+              className={`${tabSize} py-1.5 font-medium rounded-[10px] transition-all ${
                 tab === "events"
                   ? "bg-surface-card text-text-primary shadow-sm"
                   : "text-text-secondary hover:text-text-primary"
@@ -244,7 +248,7 @@ export default function HomePage() {
             </button>
             <button
               onClick={() => setTab("users")}
-              className={`px-4 py-1.5 text-sm font-medium rounded-[10px] transition-all ${
+              className={`${tabSize} py-1.5 font-medium rounded-[10px] transition-all ${
                 tab === "users"
                   ? "bg-surface-card text-text-primary shadow-sm"
                   : "text-text-secondary hover:text-text-primary"
@@ -254,7 +258,7 @@ export default function HomePage() {
             </button>
             <button
               onClick={() => setTab("settings")}
-              className={`px-4 py-1.5 text-sm font-medium rounded-[10px] transition-all ${
+              className={`${tabSize} py-1.5 font-medium rounded-[10px] transition-all ${
                 tab === "settings"
                   ? "bg-surface-card text-text-primary shadow-sm"
                   : "text-text-secondary hover:text-text-primary"
@@ -265,7 +269,7 @@ export default function HomePage() {
             {user.isAdmin && (
               <button
                 onClick={() => setTab("admin")}
-                className={`px-4 py-1.5 text-sm font-medium rounded-[10px] transition-all ${
+                className={`${tabSize} py-1.5 font-medium rounded-[10px] transition-all ${
                   tab === "admin"
                     ? "bg-surface-card text-text-primary shadow-sm"
                     : "text-text-secondary hover:text-text-primary"
@@ -315,7 +319,9 @@ export default function HomePage() {
                     className="cursor-pointer hover:shadow-[var(--shadow-apple-lg)] transition-shadow duration-200 relative group"
                   >
                     <div onClick={() => handleEventClick(event.id)}>
-                      <CardTitle>{event.title}</CardTitle>
+                      <CardTitle className={event.createdBy === user.userId ? "pr-16" : ""}>
+                        {event.title}
+                      </CardTitle>
                       {event.description && (
                         <CardDescription>{event.description}</CardDescription>
                       )}
@@ -336,16 +342,19 @@ export default function HomePage() {
                         ))}
                       </div>
                     </div>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDeleteEventId(event.id);
-                        setDeleteError("");
-                      }}
-                      className="absolute top-3 right-3 opacity-0 group-hover:opacity-100 transition-opacity text-xs text-destructive hover:underline px-2 py-1"
-                    >
-                      {t("event.delete", lang)}
-                    </button>
+                    {/* Удалить может только создатель. На тач-экранах нет наведения — кнопка видна всегда. */}
+                    {event.createdBy === user.userId && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleteEventId(event.id);
+                          setDeleteError("");
+                        }}
+                        className="absolute top-3 right-3 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity text-xs text-destructive hover:underline px-2 py-1"
+                      >
+                        {t("event.delete", lang)}
+                      </button>
+                    )}
                   </Card>
                 ))}
               </div>

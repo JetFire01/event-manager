@@ -26,6 +26,7 @@ interface TgUpdate {
 }
 
 const CONFIRM_PREFIX = "login:";
+const POLL_TIMEOUT_S = 25;
 
 const globalForBot = globalThis as unknown as { tgBotStarted?: boolean };
 
@@ -123,11 +124,16 @@ async function pollLoop() {
 
   for (;;) {
     try {
-      const updates = await tg<TgUpdate[]>("getUpdates", {
-        offset,
-        timeout: 25,
-        allowed_updates: ["message", "callback_query"],
-      });
+      const updates = await tg<TgUpdate[]>(
+        "getUpdates",
+        {
+          offset,
+          timeout: POLL_TIMEOUT_S,
+          allowed_updates: ["message", "callback_query"],
+        },
+        // Telegram отвечает не позже POLL_TIMEOUT_S; дольше — соединение зависло.
+        AbortSignal.timeout((POLL_TIMEOUT_S + 10) * 1000)
+      );
       failures = 0;
       for (const u of updates) {
         offset = u.update_id + 1;
@@ -143,7 +149,9 @@ async function pollLoop() {
       if (code === 409) {
         console.error("[telegram] другой процесс уже опрашивает этого бота (409)");
       } else if (failures === 1 || failures % 20 === 0) {
-        console.error("[telegram] polling error:", err);
+        // У таймаута печатаем только сообщение: иначе в журнал уходит весь DOMException.
+        const timedOut = err instanceof Error && err.name === "TimeoutError";
+        console.error("[telegram] polling error:", timedOut ? err.message : err);
       }
       await sleep(Math.min(30_000, 1000 * 2 ** Math.min(failures, 5)));
     }

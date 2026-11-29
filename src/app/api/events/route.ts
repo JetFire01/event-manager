@@ -68,6 +68,15 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  for (const value of [description, startDate, endDate]) {
+    if (value !== undefined && value !== null && typeof value !== "string") {
+      return NextResponse.json(
+        { error: "Описание и даты должны быть строками" },
+        { status: 400 }
+      );
+    }
+  }
+
   const days = Number(numDays);
   if (numDays !== undefined && (!Number.isInteger(days) || days < 1 || days > 60)) {
     return NextResponse.json(

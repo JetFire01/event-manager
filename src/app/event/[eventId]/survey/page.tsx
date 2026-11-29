@@ -53,7 +53,7 @@ export default function SurveyPage() {
   const params = useParams();
   const router = useRouter();
   const eventId = params.eventId as string;
-  const { user } = useAuth();
+  const { user, isLoading } = useAuth();
   const { lang } = useLang();
   const [blocks, setBlocks] = useState<BlockData[]>([]);
   const [participants, setParticipants] = useState<
@@ -69,7 +69,9 @@ export default function SurveyPage() {
   const [responseVersions, setResponseVersions] = useState<Record<string, number>>({});
   const [saving, setSaving] = useState(false);
   const [conflictNotice, setConflictNotice] = useState<string | null>(null);
-  const dirtyRef = useRef(false);
+  // Несохранённые правки: id блоков, а также "attending" и "dates".
+  // Их нельзя затирать данными с сервера.
+  const dirtyRef = useRef<Set<string>>(new Set());
 
   const fetchData = useCallback(async () => {
     const res = await fetch(`/api/events/${eventId}`);
@@ -91,7 +93,8 @@ export default function SurveyPage() {
         (p) => p.user?.id === user?.userId
       );
       if (myParticipant) {
-        setAttending(myParticipant.attending);
+        const dirty = dirtyRef.current;
+        if (!dirty.has("attending")) setAttending(myParticipant.attending);
 
         const existing: Record<string, Record<string, unknown>> = {};
         const versions: Record<string, number> = {};
@@ -99,12 +102,25 @@ export default function SurveyPage() {
           existing[sr.blockId] = JSON.parse(sr.response);
           versions[sr.blockId] = sr.version;
         }
-        setResponses(existing);
-        setResponseVersions(versions);
+        // У блоков с правками оставляем и ответ, и версию, на которой он основан:
+        // если сервер ушёл вперёд, сохранение честно вернёт конфликт.
+        const keepDirty = <T,>(fresh: Record<string, T>, prev: Record<string, T>) => {
+          const merged = { ...fresh };
+          for (const key of dirty) {
+            // Правка дат — это правка блока date_place.
+            const id = key === "dates" ? datePlaceBlock?.id : key;
+            if (!id) continue;
+            if (id in prev) merged[id] = prev[id];
+            else delete merged[id];
+          }
+          return merged;
+        };
+        setResponses((prev) => keepDirty(existing, prev));
+        setResponseVersions((prev) => keepDirty(versions, prev));
 
         // Load saved dates
         const attendanceResp = existing[data.blocks.find(b => b.type === "date_place")?.id || ""];
-        if (attendanceResp) {
+        if (attendanceResp && !dirty.has("dates")) {
           if (attendanceResp.startDate) setStartDateStr(attendanceResp.startDate as string);
           if (attendanceResp.endDate) setEndDateStr(attendanceResp.endDate as string);
         }
@@ -125,17 +141,17 @@ export default function SurveyPage() {
 
   useEventSync(eventId, {
     onChange: () => {
-      if (!dirtyRef.current) fetchData();
+      if (dirtyRef.current.size === 0) fetchData();
     },
-    pause: () => dirtyRef.current,
+    pause: () => dirtyRef.current.size > 0,
   });
 
-  function markDirty() {
-    dirtyRef.current = true;
+  function markDirty(key: string) {
+    dirtyRef.current.add(key);
   }
 
   function updateResponse(blockId: string, key: string, value: unknown) {
-    markDirty();
+    markDirty(blockId);
     setResponses((prev) => ({
       ...prev,
       [blockId]: { ...(prev[blockId] || {}), [key]: value },
@@ -157,6 +173,12 @@ export default function SurveyPage() {
       if (data.current) {
         setResponses((prev) => ({ ...prev, [blockId]: data.current.response }));
         setResponseVersions((prev) => ({ ...prev, [blockId]: data.current.version }));
+        dirtyRef.current.delete(blockId);
+        if (blocks.some((b) => b.id === blockId && b.type === "date_place")) {
+          setStartDateStr(data.current.response.startDate || "");
+          setEndDateStr(data.current.response.endDate || "");
+          dirtyRef.current.delete("dates");
+        }
       }
       return { ok: false, conflict: true };
     }
@@ -165,6 +187,7 @@ export default function SurveyPage() {
       if (typeof data.version === "number") {
         setResponseVersions((prev) => ({ ...prev, [blockId]: data.version }));
       }
+      dirtyRef.current.delete(blockId);
       return { ok: true };
     }
     return { ok: false };
@@ -192,9 +215,12 @@ export default function SurveyPage() {
         endDate: endDateStr,
       });
       if (r.conflict) anyConflict = true;
+      if (r.ok) dirtyRef.current.delete("dates");
     }
 
     for (const [blockId, response] of Object.entries(responses)) {
+      // Даты уже отправлены выше: второй запрос с той же версией дал бы ложный конфликт.
+      if (blockId === datePlaceBlock?.id) continue;
       const r = await putResponse(blockId, response);
       if (r.conflict) anyConflict = true;
     }
@@ -208,7 +234,7 @@ export default function SurveyPage() {
       return;
     }
 
-    dirtyRef.current = false;
+    dirtyRef.current.clear();
     router.push(`/event/${eventId}/statistics`);
   }
 
@@ -243,10 +269,6 @@ export default function SurveyPage() {
       );
       return;
     }
-    if (r.ok) {
-      // No outstanding edits to this block now that server accepted ours.
-      dirtyRef.current = false;
-    }
   }
 
   async function addBlockItem(
@@ -269,7 +291,6 @@ export default function SurveyPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, data: data || {} }),
     });
-    dirtyRef.current = false;
     await fetchData();
   }
 
@@ -279,6 +300,14 @@ export default function SurveyPage() {
       { method: "DELETE" }
     );
     await fetchData();
+  }
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center py-20">
+        <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
   }
 
   if (!user) {
@@ -314,7 +343,7 @@ export default function SurveyPage() {
             <button
               key={v}
               onClick={() => {
-                markDirty();
+                markDirty("attending");
                 setAttending(v);
               }}
               className={`px-4 py-2 rounded-[var(--radius-apple)] text-sm font-medium transition-all ${
@@ -338,7 +367,7 @@ export default function SurveyPage() {
                   max={eventEndDate || eventStartDate}
                   value={startDateStr}
                   onChange={(e) => {
-                    markDirty();
+                    markDirty("dates");
                     setStartDateStr(e.target.value);
                   }}
                   className="w-full px-3.5 py-2.5 bg-surface-card border border-border rounded-[var(--radius-apple)] text-text-primary transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
@@ -352,7 +381,7 @@ export default function SurveyPage() {
                   max={eventEndDate || eventStartDate}
                   value={endDateStr}
                   onChange={(e) => {
-                    markDirty();
+                    markDirty("dates");
                     setEndDateStr(e.target.value);
                   }}
                   className="w-full px-3.5 py-2.5 bg-surface-card border border-border rounded-[var(--radius-apple)] text-text-primary transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
@@ -394,7 +423,7 @@ export default function SurveyPage() {
       ))}
 
       {/* Save */}
-      <div className="sticky bottom-20 sm:bottom-4 z-20">
+      <div className="sticky bottom-12 sm:bottom-4 z-20">
         <Button
           onClick={handleSave}
           disabled={saving}

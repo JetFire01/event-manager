@@ -17,6 +17,7 @@ import {
   getEventDayDates,
 } from "@/lib/blocks";
 import { MealCell, groupMenuItems } from "@/components/MenuBlock";
+import { copyText } from "@/lib/clipboard";
 import { useLang, t, Lang, blockTitle } from "@/lib/i18n";
 import { useAuth } from "@/hooks/useAuth";
 import { EventAccessCard } from "@/components/EventAccess";
@@ -308,7 +309,7 @@ function BlockEditor({
     setShowImport(false);
   }
 
-  function handleExport() {
+  async function handleExport() {
     const lines = block.items.map((item) => {
       const d = JSON.parse(item.data);
       let line = item.name;
@@ -316,7 +317,7 @@ function BlockEditor({
       if (d.cost !== undefined && d.cost !== "") line += ` - ${d.cost}`;
       return line;
     });
-    navigator.clipboard.writeText(lines.join("\n"));
+    if (!(await copyText(lines.join("\n")))) return;
     setExportNotice(true);
     setTimeout(() => setExportNotice(false), 2000);
   }

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useLang, t } from "@/lib/i18n";
+import { copyText } from "@/lib/clipboard";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Card, CardTitle } from "@/components/ui/Card";
@@ -82,12 +83,9 @@ export function EventAccessCard({
 
   async function copy() {
     if (!code) return;
-    try {
-      // clipboard API работает только по https/localhost — по http молча не копируем.
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {}
+    if (!(await copyText(code))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
   }
 
   async function save() {

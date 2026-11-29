@@ -17,6 +17,9 @@ export async function POST(
   }
 
   const body = await request.json();
+  if (typeof body.name !== "string" || !body.name.trim()) {
+    return NextResponse.json({ error: "Название обязательно" }, { status: 400 });
+  }
 
   const block = await prisma.block.findUnique({
     where: { id: blockId },

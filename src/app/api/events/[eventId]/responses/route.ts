@@ -19,6 +19,13 @@ export async function PUT(
   const body = await request.json();
   const { blockId, response, attending, arrivalDay, expectedVersion } = body;
 
+  if (
+    (attending !== undefined && typeof attending !== "string") ||
+    (arrivalDay !== undefined && arrivalDay !== null && !Number.isInteger(arrivalDay))
+  ) {
+    return NextResponse.json({ error: "Некорректный ответ" }, { status: 400 });
+  }
+
   if (attending !== undefined || arrivalDay !== undefined) {
     await prisma.participant.update({
       where: {

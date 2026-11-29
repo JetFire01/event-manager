@@ -13,6 +13,8 @@ EnvironmentFile=-/etc/tusovka/lan.env
 ExecStart=/opt/tusovka/node/bin/node --max-old-space-size=256 server.js
 Restart=always
 RestartSec=5
+# Next.js завершается по SIGTERM с кодом 143 — это штатная остановка.
+SuccessExitStatus=143
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

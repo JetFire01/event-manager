@@ -2,18 +2,27 @@
 
 import { useState, useEffect, useCallback, ReactNode } from "react";
 import { AuthContext, AuthUser } from "@/hooks/useAuth";
+import { useLang, t } from "@/lib/i18n";
 
 // Раньше PIN хранился в localStorage — чистим за старыми версиями.
 const LEGACY_STORAGE_KEY = "tusovka-auth";
+
+function sleep(ms: number) {
+  return new Promise((r) => setTimeout(r, ms));
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  const refresh = useCallback(async () => {
+  const [unavailable, setUnavailable] = useState(false);
+  const { lang } = useLang();
+
+  // false — сервер не ответил: кто вошёл, неизвестно, текущее состояние не меняем.
+  const loadUser = useCallback(async (): Promise<boolean> => {
     try {
       const res = await fetch("/api/auth/me");
-      if (!res.ok) return;
+      if (!res.ok) return false;
       const data = await res.json();
       if (data.user) {
         setUser((prev) => ({
@@ -27,15 +36,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } else {
         setUser(null);
       }
+      return true;
     } catch {
-      // сеть недоступна — оставляем текущее состояние
+      return false;
     }
   }, []);
 
+  const refresh = useCallback(async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) await sleep(1000);
+      if (await loadUser()) return;
+    }
+  }, [loadUser]);
+
+  // Первая загрузка: пока сервер не ответил, экран входа не показываем —
+  // иначе сбой сервера выглядит как потерянная сессия.
   useEffect(() => {
     localStorage.removeItem(LEGACY_STORAGE_KEY);
-    refresh().finally(() => setIsLoading(false));
-  }, [refresh]);
+    let cancelled = false;
+    (async () => {
+      for (let attempt = 0; !cancelled; attempt++) {
+        const ok = await loadUser();
+        if (cancelled) return;
+        setUnavailable(!ok);
+        if (ok) {
+          setIsLoading(false);
+          return;
+        }
+        await sleep(Math.min(5000, 1000 * 2 ** attempt));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadUser]);
 
   const login = useCallback(async (pin: string): Promise<boolean> => {
     const res = await fetch("/api/auth/login", {
@@ -86,6 +120,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider value={{ user, login, register, logout, refresh, isLoading }}>
+      {unavailable && (
+        <div
+          role="status"
+          className="bg-amber-500/10 border-b border-amber-500/40 px-4 py-2 text-center text-sm text-text-primary"
+        >
+          {t("auth.unavailable", lang)}
+        </div>
+      )}
       {children}
     </AuthContext.Provider>
   );

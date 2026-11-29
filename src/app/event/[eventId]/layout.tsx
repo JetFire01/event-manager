@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import Link from "next/link";
-import { Tabs } from "@/components/ui/Tabs";
+import { MobileTabs, Tabs } from "@/components/ui/Tabs";
 import { useLang, t } from "@/lib/i18n";
 import { ThemeToggle } from "@/components/HeaderButtons";
 
@@ -63,6 +63,7 @@ export default function EventLayout({
           </div>
         </div>
       </header>
+      <MobileTabs tabs={tabs} />
       <main className="flex-1 max-w-5xl mx-auto w-full px-4 py-6">
         {allowed === false ? (
           <div className="text-center py-20">

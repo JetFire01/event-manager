@@ -11,6 +11,9 @@ export function isTelegramConfigured(): boolean {
   return !!getBotToken();
 }
 
+// Без таймаута зависшее соединение держит запрос около 5 минут.
+const DEFAULT_TIMEOUT_MS = 15_000;
+
 export async function tg<T = unknown>(
   method: string,
   params: Record<string, unknown> = {},
@@ -23,7 +26,7 @@ export async function tg<T = unknown>(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(params),
-    signal,
+    signal: signal ?? AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
   });
   const data = (await res.json()) as {
     ok: boolean;
