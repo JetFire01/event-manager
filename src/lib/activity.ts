@@ -37,3 +37,13 @@ export async function eventLastActivity(eventId: string) {
     participantCount: participants._count,
   };
 }
+
+// Удалённая запись уносит своё время изменения с собой, поэтому удаление отмечаем
+// на самом ивенте: иначе открытые страницы его не заметят.
+export function touchEvent(eventId: string) {
+  return prisma.event.update({
+    where: { id: eventId },
+    data: { updatedAt: new Date() },
+    select: { id: true },
+  });
+}

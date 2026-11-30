@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
-import { addBlock, addItem, createApp, createEvent, people, waitFor } from "./helpers.mjs";
+import { addBlock, addItem, createApp, createEvent, people, sleep, waitFor } from "./helpers.mjs";
 
 const app = await createApp();
 let owner, anna, boris, gosha, event;
@@ -124,6 +124,29 @@ test("снаряжение: чужую заявку снимает только 
   assert.equal((await anna.del(url(first.json.id))).status, 200);
   const second = await claim();
   assert.equal((await owner.del(url(second.json.id))).status, 200);
+});
+
+test("удаление отметки, позиции и блока меняет время последнего изменения", async () => {
+  const blockId = await addBlock(owner, event, "equipment");
+  const itemId = await addItem(owner, event, blockId, "Пила", { itemMode: "bring" });
+  const claim = await anna.post(`${event.url}/claims`, { blockItemId: itemId, claimType: "bring" });
+  assert.equal(claim.status, 200);
+  // Удаляем не самое новое: время последнего изменения остаётся за другой записью.
+  await addItem(owner, event, await addBlock(owner, event, "food"), "Гречка");
+
+  const items = `${event.url}/blocks/${blockId}/items`;
+  for (const [user, url] of [
+    [anna, `${event.url}/claims?claimId=${claim.json.id}`],
+    [owner, `${items}?itemId=${itemId}`],
+    [owner, items],
+  ]) {
+    const before = (await owner.get(`${event.url}/sync`)).json.updatedAt;
+    await sleep(5);
+    assert.equal((await user.del(url)).status, 200);
+    const { updatedAt } = (await owner.get(`${event.url}/sync`)).json;
+    assert.ok(updatedAt > before, url);
+    assert.equal((await owner.get(event.url)).json.lastActivity, updatedAt);
+  }
 });
 
 test("участник не может удалить тусовку", async () => {

@@ -6,21 +6,24 @@ const POLL_INTERVAL_MS = 5000;
 const BACKOFF_STEPS_MS = [3000, 6000, 12000];
 
 type Options = {
+  // Время последнего изменения, которому соответствуют данные на странице; null — ещё грузятся.
+  loaded: string | null;
   onChange: () => void;
   pause?: () => boolean;
 };
 
 export function useEventSync(eventId: string | null | undefined, opts: Options) {
-  const { onChange, pause } = opts;
-  const lastSeenRef = useRef<string | null>(null);
+  const { loaded, onChange, pause } = opts;
+  const loadedRef = useRef(loaded);
   const errorStreakRef = useRef(0);
   const onChangeRef = useRef(onChange);
   const pauseRef = useRef(pause);
 
   useEffect(() => {
+    loadedRef.current = loaded;
     onChangeRef.current = onChange;
     pauseRef.current = pause;
-  }, [onChange, pause]);
+  }, [loaded, onChange, pause]);
 
   const tick = useCallback(async () => {
     if (!eventId) return;
@@ -35,12 +38,7 @@ export function useEventSync(eventId: string | null | undefined, opts: Options) 
       }
       errorStreakRef.current = 0;
       const data: { updatedAt: string } = await res.json();
-      if (lastSeenRef.current === null) {
-        lastSeenRef.current = data.updatedAt;
-        return;
-      }
-      if (data.updatedAt !== lastSeenRef.current) {
-        lastSeenRef.current = data.updatedAt;
+      if (loadedRef.current !== null && data.updatedAt !== loadedRef.current) {
         onChangeRef.current();
       }
     } catch {
@@ -81,10 +79,4 @@ export function useEventSync(eventId: string | null | undefined, opts: Options) 
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [eventId, tick]);
-
-  const markFresh = useCallback((updatedAt?: string) => {
-    if (updatedAt) lastSeenRef.current = updatedAt;
-  }, []);
-
-  return { markFresh };
 }

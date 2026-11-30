@@ -45,6 +45,7 @@ interface ParticipantData {
 
 interface EventInfo {
   id: string;
+  lastActivity: string;
   createdBy: string | null;
   blocks: BlockData[];
   participants: (ParticipantData & { user: { id: string; nickname: string } })[];
@@ -61,6 +62,7 @@ export default function SurveyPage() {
     EventInfo["participants"]
   >([]);
   const [createdBy, setCreatedBy] = useState<string | null>(null);
+  const [lastActivity, setLastActivity] = useState<string | null>(null);
   const [attending, setAttending] = useState("yes");
   const [startDateStr, setStartDateStr] = useState("");
   const [endDateStr, setEndDateStr] = useState("");
@@ -81,6 +83,7 @@ export default function SurveyPage() {
       setBlocks(data.blocks);
       setParticipants(data.participants);
       setCreatedBy(data.createdBy ?? null);
+      setLastActivity(data.lastActivity);
 
       // Get event dates from date_place block
       const datePlaceBlock = data.blocks.find((b) => b.type === "date_place");
@@ -141,6 +144,7 @@ export default function SurveyPage() {
   }, [fetchData]);
 
   useEventSync(eventId, {
+    loaded: lastActivity,
     onChange: () => {
       if (dirtyRef.current.size === 0) fetchData();
     },

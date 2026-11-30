@@ -74,6 +74,7 @@ export default function AdminPage() {
   const [blocks, setBlocks] = useState<BlockData[]>([]);
   const [participants, setParticipants] = useState<ParticipantInfo[]>([]);
   const [createdBy, setCreatedBy] = useState<string | null>(null);
+  const [lastActivity, setLastActivity] = useState<string | null>(null);
   const [access, setAccess] = useState<{ code: string | null; hasPassword: boolean } | null>(null);
   const { user } = useAuth();
   const [showAddBlock, setShowAddBlock] = useState(false);
@@ -89,6 +90,7 @@ export default function AdminPage() {
       setBlocks(data.blocks);
       setParticipants(data.participants);
       setCreatedBy(data.createdBy ?? null);
+      setLastActivity(data.lastActivity);
       setAccess({ code: data.code ?? null, hasPassword: !!data.hasPassword });
     }
   }, [eventId]);
@@ -105,6 +107,7 @@ export default function AdminPage() {
   }, [fetchData]);
 
   useEventSync(eventId, {
+    loaded: lastActivity,
     onChange: fetchData,
     pause: () => showAddBlock || editingItem !== null,
   });

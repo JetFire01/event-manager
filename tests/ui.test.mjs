@@ -369,16 +369,50 @@ describe("деньги на экране", () => {
     await withScreen({ client: gosha }, async (s) => {
       await s.open(`${event.page}/statistics`);
       await s.waitForText("Финансы");
-      // Проверка доступа при открытии тоже запрашивает /sync. Ждём именно опрос изменений:
-      // он начинается через несколько секунд.
-      const shown = Date.now();
-      await s.page.waitForResponse(
-        (r) => r.url().endsWith("/sync") && r.ok() && Date.now() - shown > 2000,
-        { timeout: 20_000 }
-      );
+      // Сразу после открытия, до первого опроса: такое изменение тоже нельзя пропустить.
       await addItem(owner, event, block, "Лодка", { cost: 40, buyerUserId: ownerId });
       await waitFor("новая сумма", () => s.sees("Общие затраты: 40.00"), 20_000);
       assert.equal((await row(s, "Гоша")).at(-1), "20.00 → Owner");
+      // И следующее, когда страница уже обновлялась.
+      await addItem(owner, event, block, "Весло", { cost: 20, buyerUserId: ownerId });
+      await waitFor("вторая сумма", () => s.sees("Общие затраты: 60.00"), 20_000);
+
+      // Без изменений страница данные заново не грузит.
+      let loads = 0;
+      s.page.on("response", (r) => {
+        if (r.url().endsWith(event.url)) loads++;
+      });
+      await s.page.waitForResponse((r) => r.url().endsWith("/sync"));
+      await sleep(500);
+      assert.equal(loads, 0);
+    });
+  });
+
+  test("в опроснике и админке чужие изменения тоже появляются сами", async () => {
+    const event = await trip("Обновление везде");
+    const block = await addBlock(owner, event, "equipment");
+    for (const page of ["survey", "admin"]) {
+      await withScreen({ client: gosha }, async (s) => {
+        await s.open(`${event.page}/${page}`);
+        await s.waitForText("Материалы и оснастка");
+        await addItem(owner, event, block, `Вещь для ${page}`, { itemMode: "bring" });
+        await waitFor("новая вещь", () => s.sees(`Вещь для ${page}`), 20_000);
+      });
+    }
+  });
+
+  test("чужое удаление тоже видно без перезагрузки страницы", async () => {
+    const event = await trip("Удаление");
+    const block = await addBlock(owner, event, "equipment");
+    const old = await addItem(owner, event, block, "Старая вещь", { itemMode: "bring" });
+    await addItem(owner, event, block, "Новая вещь", { itemMode: "bring" });
+    await withScreen({ client: gosha }, async (s) => {
+      await s.open(`${event.page}/admin`);
+      await s.waitForText("Старая вещь");
+      const gone = await owner.del(`${event.url}/blocks/${block}/items?itemId=${old}`);
+      assert.equal(gone.status, 200);
+      await waitFor("пропала вещь", async () => !(await s.sees("Старая вещь")), 20_000);
+      assert.ok(await s.sees("Новая вещь"));
     });
   });
 });

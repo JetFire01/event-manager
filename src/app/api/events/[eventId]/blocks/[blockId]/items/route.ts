@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { touchEvent } from "@/lib/activity";
 import { getCurrentUser } from "@/lib/auth";
 import { isParticipant } from "@/lib/event-access";
 
@@ -129,7 +130,10 @@ export async function DELETE(
     if (!block || block.eventId !== eventId) {
       return NextResponse.json({ error: "Блок не найден" }, { status: 404 });
     }
-    await prisma.block.delete({ where: { id: blockId } });
+    await prisma.$transaction([
+      prisma.block.delete({ where: { id: blockId } }),
+      touchEvent(eventId),
+    ]);
     return NextResponse.json({ ok: true });
   }
 
@@ -157,6 +161,9 @@ export async function DELETE(
     }
   }
 
-  await prisma.blockItem.delete({ where: { id: itemId } });
+  await prisma.$transaction([
+    prisma.blockItem.delete({ where: { id: itemId } }),
+    touchEvent(eventId),
+  ]);
   return NextResponse.json({ ok: true });
 }

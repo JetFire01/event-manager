@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { isParticipant } from "@/lib/event-access";
+import { eventLastActivity } from "@/lib/activity";
 
 export async function GET(
   _request: NextRequest,
@@ -16,6 +17,8 @@ export async function GET(
     return NextResponse.json({ error: "Нет доступа к этому ивенту" }, { status: 403 });
   }
 
+  // Строго до чтения данных: изменение, не попавшее в ответ, страница заметит при опросе.
+  const activity = await eventLastActivity(eventId);
   const event = await prisma.event.findUnique({
     where: { id: eventId },
     include: {
@@ -46,12 +49,16 @@ export async function GET(
     },
   });
 
-  if (!event) {
+  if (!event || !activity) {
     return NextResponse.json({ error: "Ивент не найден" }, { status: 404 });
   }
 
   const { passwordHash, ...rest } = event;
-  return NextResponse.json({ ...rest, hasPassword: !!passwordHash });
+  return NextResponse.json({
+    ...rest,
+    hasPassword: !!passwordHash,
+    lastActivity: activity.updatedAt,
+  });
 }
 
 export async function PATCH(

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { touchEvent } from "@/lib/activity";
 import { getCurrentUser } from "@/lib/auth";
 import { isParticipant } from "@/lib/event-access";
 import { claimLimit } from "@/lib/seats";
@@ -109,6 +110,9 @@ export async function DELETE(
     return NextResponse.json({ error: "Нет доступа" }, { status: 403 });
   }
 
-  await prisma.claim.delete({ where: { id: claimId } });
+  await prisma.$transaction([
+    prisma.claim.delete({ where: { id: claimId } }),
+    touchEvent(eventId),
+  ]);
   return NextResponse.json({ ok: true });
 }

@@ -23,6 +23,7 @@ interface EventData {
   description: string | null;
   eventTypeId: string | null;
   createdBy: string | null;
+  lastActivity: string;
   participants: {
     id: string;
     attending: string;
@@ -122,6 +123,7 @@ export default function StatisticsPage() {
   }, [fetchEvent]);
 
   useEventSync(eventId, {
+    loaded: event?.lastActivity ?? null,
     onChange: fetchEvent,
     pause: () => editingDesc,
   });
