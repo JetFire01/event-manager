@@ -369,7 +369,13 @@ describe("деньги на экране", () => {
     await withScreen({ client: gosha }, async (s) => {
       await s.open(`${event.page}/statistics`);
       await s.waitForText("Финансы");
-      await s.page.waitForResponse((r) => r.url().endsWith("/sync") && r.ok());
+      // Проверка доступа при открытии тоже запрашивает /sync. Ждём именно опрос изменений:
+      // он начинается через несколько секунд.
+      const shown = Date.now();
+      await s.page.waitForResponse(
+        (r) => r.url().endsWith("/sync") && r.ok() && Date.now() - shown > 2000,
+        { timeout: 20_000 }
+      );
       await addItem(owner, event, block, "Лодка", { cost: 40, buyerUserId: ownerId });
       await waitFor("новая сумма", () => s.sees("Общие затраты: 40.00"), 20_000);
       assert.equal((await row(s, "Гоша")).at(-1), "20.00 → Owner");
