@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import { useLang, t, Lang } from "@/lib/i18n";
@@ -84,6 +84,20 @@ interface UserData {
   createdAt: string;
 }
 
+// null — сервер ответил ошибкой: показанный список не меняем.
+async function loadList<T>(url: string): Promise<T[] | null> {
+  const res = await fetch(url);
+  return res.ok ? res.json() : null;
+}
+
+function parseList<T>(json: string | undefined): T[] {
+  try {
+    return json ? JSON.parse(json) : [];
+  } catch {
+    return [];
+  }
+}
+
 export default function HomePage() {
   const { user, isLoading } = useAuth();
   const { lang, setLang } = useLang();
@@ -98,24 +112,38 @@ export default function HomePage() {
   const [deleteEventId, setDeleteEventId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState("");
 
-  const fetchEvents = useCallback(async () => {
-    const res = await fetch("/api/events");
-    if (res.ok) setEvents(await res.json());
-  }, []);
+  async function refreshEvents() {
+    const list = await loadList<EventData>("/api/events");
+    if (list) setEvents(list);
+  }
 
-  const fetchUsers = useCallback(async () => {
-    const res = await fetch("/api/users");
-    if (res.ok) setUsers(await res.json());
-  }, []);
+  async function refreshUsers() {
+    const list = await loadList<UserData>("/api/users");
+    if (list) setUsers(list);
+  }
 
-  // Список зависит от пользователя: видны только свои тусовки.
+  // Список зависит от пользователя: видны только свои тусовки. Ответ, пришедший
+  // уже после смены пользователя, отбрасываем.
   useEffect(() => {
-    fetchEvents();
-  }, [fetchEvents, user?.userId]);
+    let cancelled = false;
+    loadList<EventData>("/api/events").then((list) => {
+      if (list && !cancelled) setEvents(list);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.userId]);
 
   useEffect(() => {
-    if (tab === "users") fetchUsers();
-  }, [tab, fetchUsers]);
+    if (tab !== "users") return;
+    let cancelled = false;
+    loadList<UserData>("/api/users").then((list) => {
+      if (list && !cancelled) setUsers(list);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab]);
 
   function handleEventClick(eventId: string) {
     if (!user) {
@@ -158,7 +186,7 @@ export default function HomePage() {
       return;
     }
     setDeleteEventId(null);
-    fetchEvents();
+    refreshEvents();
   }
 
   function onAuthComplete() {
@@ -360,7 +388,7 @@ export default function HomePage() {
         )}
 
         {tab === "users" && (
-          <UsersTab users={users} onUpdate={fetchUsers} />
+          <UsersTab users={users} onUpdate={refreshUsers} />
         )}
 
         {tab === "admin" && user.isAdmin && <AdminTab />}
@@ -732,20 +760,26 @@ function SettingsTab({ requireAuth }: { requireAuth: () => boolean }) {
   const [editing, setEditing] = useState<TemplateData | null>(null);
   const [creating, setCreating] = useState(false);
 
-  const fetchTemplates = useCallback(async () => {
-    const res = await fetch("/api/event-templates");
-    if (res.ok) setTemplates(await res.json());
-  }, []);
+  async function refreshTemplates() {
+    const list = await loadList<TemplateData>("/api/event-templates");
+    if (list) setTemplates(list);
+  }
 
   useEffect(() => {
-    fetchTemplates();
-  }, [fetchTemplates]);
+    let cancelled = false;
+    loadList<TemplateData>("/api/event-templates").then((list) => {
+      if (list && !cancelled) setTemplates(list);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function handleDelete(id: string) {
     if (!requireAuth()) return;
     if (!confirm(t("templates.deleteConfirm", lang))) return;
     await fetch(`/api/event-templates/${id}`, { method: "DELETE" });
-    fetchTemplates();
+    refreshTemplates();
   }
 
   return (
@@ -804,69 +838,44 @@ function SettingsTab({ requireAuth }: { requireAuth: () => boolean }) {
         </div>
       )}
 
-      <TemplateEditorModal
-        open={creating || editing !== null}
-        template={editing}
-        onClose={() => {
-          setCreating(false);
-          setEditing(null);
-        }}
-        onSaved={() => {
-          setCreating(false);
-          setEditing(null);
-          fetchTemplates();
-        }}
-      />
+      {(creating || editing) && (
+        <TemplateEditorModal
+          key={editing?.id ?? "new"}
+          template={editing}
+          onClose={() => {
+            setCreating(false);
+            setEditing(null);
+          }}
+          onSaved={() => {
+            setCreating(false);
+            setEditing(null);
+            refreshTemplates();
+          }}
+        />
+      )}
     </div>
   );
 }
 
+// Монтируется при открытии, поэтому поля берутся из шаблона один раз.
 function TemplateEditorModal({
-  open,
   template,
   onClose,
   onSaved,
 }: {
-  open: boolean;
   template: TemplateData | null;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const { lang } = useLang();
-  const [name, setName] = useState("");
-  const [blockTypes, setBlockTypes] = useState<BlockType[]>([]);
-  const [foodNorms, setFoodNorms] = useState<FoodNormSubblock[]>([]);
-  const [equipmentItems, setEquipmentItems] = useState<EquipmentItemTemplate[]>([]);
+  const [name, setName] = useState(template?.name ?? "");
+  const [blockTypes, setBlockTypes] = useState(() => parseList<BlockType>(template?.blockTypes));
+  const [foodNorms, setFoodNorms] = useState(() => parseList<FoodNormSubblock>(template?.foodNorms));
+  const [equipmentItems, setEquipmentItems] = useState(() =>
+    parseList<EquipmentItemTemplate>(template?.equipmentItems)
+  );
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    if (template) {
-      setName(template.name);
-      try {
-        setBlockTypes(JSON.parse(template.blockTypes));
-      } catch {
-        setBlockTypes([]);
-      }
-      try {
-        setFoodNorms(JSON.parse(template.foodNorms));
-      } catch {
-        setFoodNorms([]);
-      }
-      try {
-        setEquipmentItems(JSON.parse(template.equipmentItems));
-      } catch {
-        setEquipmentItems([]);
-      }
-    } else {
-      setName("");
-      setBlockTypes([]);
-      setFoodNorms([]);
-      setEquipmentItems([]);
-    }
-    setError("");
-  }, [open, template]);
 
   function toggleBlockType(type: BlockType) {
     setBlockTypes((prev) =>
@@ -994,8 +1003,6 @@ function TemplateEditorModal({
       setError(data.error || "Error");
     }
   }
-
-  if (!open) return null;
 
   return (
     <div
