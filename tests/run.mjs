@@ -31,7 +31,11 @@ const work = mkdtempSync(join(tmpdir(), "tusovka-test-"));
 let status = 1;
 try {
   // Копия: сервер не должен менять сборку, которая потом уедет на Pi.
-  cpSync(standalone, join(work, "app"), { recursive: true, verbatimSymlinks: true });
+  const app = join(work, "app");
+  cpSync(standalone, app, { recursive: true, verbatimSymlinks: true });
+  // Стили и скрипты для браузера standalone-сборка с собой не берёт.
+  cpSync(join(src, ".next/static"), join(app, ".next/static"), { recursive: true });
+  cpSync(join(src, "public"), join(app, "public"), { recursive: true });
 
   console.log("== База для тестов");
   const env = { PATH: process.env.PATH, HOME: homedir(), CHECKPOINT_DISABLE: "1" };

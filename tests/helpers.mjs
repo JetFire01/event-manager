@@ -169,6 +169,7 @@ export async function createApp() {
 
   const app = {
     dir,
+    base,
     telegram,
     dbPath: join(dir, "test.db"),
     log: "",
