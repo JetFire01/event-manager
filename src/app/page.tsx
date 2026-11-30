@@ -1006,12 +1006,13 @@ function TemplateEditorModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-4 bg-black/40 backdrop-blur-sm overflow-y-auto"
+      className="fixed inset-0 z-50 flex p-4 bg-black/40 backdrop-blur-sm overflow-y-auto overscroll-contain"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-lg bg-surface-card rounded-[var(--radius-apple-lg)] shadow-[var(--shadow-apple-lg)] my-4">
+      {/* m-auto, а не items-center: иначе у окна выше экрана верх недоступен. */}
+      <div className="w-full max-w-lg m-auto bg-surface-card rounded-[var(--radius-apple-lg)] shadow-[var(--shadow-apple-lg)]">
         <div className="px-5 pt-5 pb-0">
           <h2 className="text-lg font-semibold text-text-primary">
             {template ? t("templates.editTitle", lang) : t("templates.newTitle", lang)}

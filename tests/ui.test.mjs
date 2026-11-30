@@ -249,6 +249,69 @@ describe("шаблоны", () => {
   });
 });
 
+describe("окна", () => {
+  const modal = ".fixed.inset-0";
+
+  // Крутит колесо над окном и ждёт, пока элемент целиком окажется на экране.
+  const scrollTo = (s, selector, wheel) =>
+    waitFor(`прокрутка до ${selector}`, async () => {
+      await s.page.mouse.wheel({ deltaY: wheel });
+      const { top, bottom, screen } = await s.rect(selector);
+      return top >= 0 && bottom <= screen;
+    });
+  const reachesBothEnds = async (s, first, last) => {
+    const { width, height } = s.page.viewport();
+    await s.page.mouse.move(width / 2, height / 2);
+    await scrollTo(s, last, 400);
+    await scrollTo(s, first, -400);
+    await scrollTo(s, last, 400);
+  };
+
+  test("длинный шаблон листается от начала до конца", async () => {
+    const foodNorms = Array.from({ length: 8 }, (_, i) => ({
+      name: `Подблок ${i}`,
+      items: Array.from({ length: 6 }, () => ({ product: "Хлеб", quantity: "1", unit: "г" })),
+    }));
+    const created = await owner.post("/api/event-templates", {
+      name: "Длинный",
+      blockTypes: ["food"],
+      foodNorms,
+      equipmentItems: [],
+    });
+    assert.equal(created.status, 201);
+    for (const phone of [false, true]) {
+      await withScreen({ client: owner, phone }, async (s) => {
+        await s.open();
+        await s.press("Настройки");
+        await s.press("Изменить", "Длинный");
+        await s.page.waitForSelector(modal);
+        await reachesBothEnds(s, `${modal} h2`, `${modal} button[type=submit]`);
+      });
+    }
+    assert.equal((await owner.del(`/api/event-templates/${created.json.id}`)).status, 200);
+  });
+
+  test("окно со списком блоков листается на телефоне", async () => {
+    const event = await trip("Окно блоков");
+    await withScreen({ client: owner, phone: true }, async (s) => {
+      await s.open(`${event.page}/admin`);
+      await s.press("Добавить блок");
+      await s.page.waitForSelector(modal);
+      await reachesBothEnds(s, `${modal} h2`, `${modal} .grid button:last-child`);
+    });
+  });
+
+  test("окно новой тусовки листается на низком экране", () =>
+    withScreen({ client: owner, phone: true }, async (s) => {
+      // Телефон боком.
+      await s.page.setViewport({ width: 667, height: 320, isMobile: true, hasTouch: true });
+      await s.open();
+      await s.press("Создать тусовку");
+      await s.page.waitForSelector(modal);
+      await reachesBothEnds(s, `${modal} h2`, `${modal} button[type=submit]`);
+    }));
+});
+
 describe("опросник", () => {
   test("ответы сохраняются, повторное сохранение не даёт ложного конфликта", async () => {
     const event = await trip("Опрос");
