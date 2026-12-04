@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { useEventDetails } from "@/components/event/EventContext";
 import { Card, EmptyCard, ErrorText, Group, GroupLabel, Row, SectionHeader } from "@/components/event/Section";
-import { plural, t, useLang } from "@/lib/i18n";
+import { plural, t, useLang, serverError } from "@/lib/i18n";
 import { formatDateRange } from "@/lib/overview";
 import { addDays, buildPresence, Presence, PresenceDay } from "@/lib/presence";
 import { eventApi, parseJson } from "@/lib/event-api";
@@ -279,7 +279,7 @@ function DatesEditor({
       const res = await eventApi.updateConfig(eventId, blockId, { ...config, ...form });
       if (!res.ok) {
         setSaving(false);
-        setError(res.error || t("section.error", lang));
+        setError(serverError(res.error, lang) || t("section.error", lang));
         return;
       }
     }

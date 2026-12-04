@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { useLang, t } from "@/lib/i18n";
+import { useLang, t, serverError } from "@/lib/i18n";
 
 const POLL_MS = 2000;
 
@@ -63,7 +63,7 @@ export function TelegramAuthButton({
         const data = await res.json().catch(() => ({}));
         if (cancelled) return;
         if (!res.ok || !data.url || !data.token) {
-          setState({ kind: "error", message: data.error || t("auth.telegramUnavailable", lang) });
+          setState({ kind: "error", message: serverError(data.error ?? "", lang) || t("auth.telegramUnavailable", lang) });
         } else {
           setState({ kind: "ready", url: data.url, token: data.token, secret });
         }

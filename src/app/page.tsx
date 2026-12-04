@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
-import { useLang, t, Lang } from "@/lib/i18n";
+import { useLang, t, Lang, serverError } from "@/lib/i18n";
 import { ThemeToggle, LogoutButton } from "@/components/HeaderButtons";
 import { Card, CardTitle, CardDescription } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -644,7 +644,7 @@ function CreateEventModal({
       onCreated(event.id);
     } else {
       const data = await res.json().catch(() => ({}));
-      setError(data.error || t("event.createError", lang));
+      setError(serverError(data.error, lang) || t("event.createError", lang));
     }
   }
 
@@ -943,7 +943,7 @@ async function saveTo(
   if (res?.ok) return null;
   if (res?.status === 409) return t("dishes.duplicate", lang);
   const data = await res?.json().catch(() => ({}));
-  return data?.error || t("templates.saveError", lang);
+  return serverError(data?.error ?? "", lang) || t("templates.saveError", lang);
 }
 
 // Монтируется при открытии, поэтому поля берутся из шаблона один раз.

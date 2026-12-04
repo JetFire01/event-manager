@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useLang, t } from "@/lib/i18n";
+import { useLang, t, serverError } from "@/lib/i18n";
 import { copyText } from "@/lib/clipboard";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -105,7 +105,7 @@ export function EventAccessCard({
       onChanged?.();
     } else {
       const data = await res.json().catch(() => ({}));
-      setStatus({ ok: false, text: data.error || t("access.error", lang) });
+      setStatus({ ok: false, text: serverError(data.error ?? "", lang) || t("access.error", lang) });
     }
   }
 

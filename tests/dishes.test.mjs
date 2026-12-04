@@ -4,6 +4,7 @@ import http from "node:http";
 import { join } from "node:path";
 import { before, after, describe, test } from "node:test";
 import { createClient } from "@libsql/client";
+import { createBrowser } from "./browser.mjs";
 import { addBlock, addItem, createApp, createEvent, people } from "./helpers.mjs";
 
 // Поддельный Gemini: запоминает промпты, отвечает готовым списком.
@@ -22,6 +23,7 @@ await new Promise((r) => gemini.listen(0, "127.0.0.1", r));
 after(() => gemini.close());
 
 const app = await createApp();
+const withScreen = await createBrowser(app);
 let owner, anna;
 
 before(async () => {
@@ -257,4 +259,21 @@ describe("миграция норм в справочник блюд", () => {
       db.close();
     }
   });
+});
+
+test("окно ИИ-списка: удалив все строки, ИИ заново не спрашиваем", async () => {
+  // Раньше пустой список в окне сразу запускал новый запрос к ИИ и подставлял его ответ.
+  const event = await createEvent(owner, { title: "Удаляем строки" });
+  const menu = (await owner.get(event.url)).json.blocks.find((b) => b.type === "menu");
+  await addItem(owner, event, menu.id, "Плов", { dayIndex: 0, meal: "обед" });
+  const before = prompts.length;
+  await withScreen({ client: owner }, async (s) => {
+    await s.open(`/event/${event.id}/food`);
+    await s.press("Сгенерировать список");
+    await s.page.waitForSelector('button[title="×"]');
+    await s.page.click('button[title="×"]');
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal(await s.page.$('button[title="×"]'), null);
+  });
+  assert.equal(prompts.length - before, 1);
 });

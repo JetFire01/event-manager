@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useEventDetails } from "@/components/event/EventContext";
 import { eventApi } from "@/lib/event-api";
-import { t, useLang } from "@/lib/i18n";
+import { t, useLang, serverError } from "@/lib/i18n";
 
 // Добавить / изменить / удалить позицию раздела и обновить страницу.
 export function useItemActions() {
@@ -21,7 +21,7 @@ export function useItemActions() {
       : await eventApi.addItem(event.id, blockId, name, data);
     setSaving(false);
     if (!res.ok) {
-      setError(res.error || t("section.error", lang));
+      setError(serverError(res.error, lang) || t("section.error", lang));
       return false;
     }
     await refresh();
@@ -32,14 +32,14 @@ export function useItemActions() {
     if (!event || !confirm(t("section.deleteConfirm", lang).replace("{name}", name))) return;
     setError("");
     const res = await eventApi.deleteItem(event.id, blockId, itemId);
-    if (!res.ok) setError(res.error || t("section.error", lang));
+    if (!res.ok) setError(serverError(res.error, lang) || t("section.error", lang));
     await refresh();
   }
 
   async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
     setError("");
     const res = await action();
-    if (!res.ok) setError(("error" in res && res.error) || t("section.error", lang));
+    if (!res.ok) setError(serverError(("error" in res && res.error) || "", lang) || t("section.error", lang));
     await refresh();
   }
 

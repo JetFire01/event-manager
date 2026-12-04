@@ -5,7 +5,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { EventParticipant, useEventDetails } from "@/components/event/EventContext";
 import { Card, ErrorText, Group, Row, SectionHeader } from "@/components/event/Section";
 import { Segmented } from "@/components/ui/Segmented";
-import { t, useLang } from "@/lib/i18n";
+import { t, useLang, serverError } from "@/lib/i18n";
 import { formatAmount } from "@/lib/overview";
 import { settle } from "@/lib/settlement";
 
@@ -138,7 +138,7 @@ function EditParticipants({
     const body = await res?.json().catch(() => ({}));
     setBusy(false);
     if (!res?.ok) {
-      setError(body?.error || t("section.error", lang));
+      setError(serverError(body?.error ?? "", lang) || t("section.error", lang));
       return;
     }
     const name = body.nickname || `@${body.username}`;
@@ -159,7 +159,7 @@ function EditParticipants({
     }).catch(() => null);
     if (!res?.ok) {
       const body = await res?.json().catch(() => ({}));
-      setError(body?.error || t("section.error", lang));
+      setError(serverError(body?.error ?? "", lang) || t("section.error", lang));
       return;
     }
     await onChanged();

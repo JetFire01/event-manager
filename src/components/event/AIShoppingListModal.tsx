@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
-import { useLang, t } from "@/lib/i18n";
+import { useLang, t, serverError } from "@/lib/i18n";
 
 // Окно «ИИ-список покупок»: предлагает список по меню, после одобрения добавляет его в «Еду».
 interface AIShoppingItem {
@@ -55,7 +55,7 @@ export function AIShoppingListModal({
         });
         const json = await res.json();
         if (!res.ok) {
-          setError(json?.error || t("ai.errorGeneric", lang));
+          setError(serverError(json?.error ?? "", lang) || t("ai.errorGeneric", lang));
           setItems([]);
           setRationale("");
           setMeta(null);
@@ -73,20 +73,18 @@ export function AIShoppingListModal({
     [eventId, extraInstructions, lang]
   );
 
+  // Список запрашивается один раз при открытии окна (раньше, удалив все строки, человек
+  // получал новый ответ ИИ вместо пустого списка). Окно монтируется заново при каждом
+  // открытии (см. страницу «Еда»), поэтому сбрасывать состояние при закрытии не нужно.
+  const requested = useRef(false);
   useEffect(() => {
-    if (open && items.length === 0 && !loading && !error) {
-      generate();
-    }
-    if (!open) {
-      // reset on close
-      setItems([]);
-      setRationale("");
-      setError(null);
-      setMeta(null);
-      setSavedNotice(false);
-      setExtraInstructions("");
-    }
-  }, [open, items.length, loading, error, generate]);
+    if (!open || requested.current) return;
+    const timer = setTimeout(() => {
+      requested.current = true;
+      void generate();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [open, generate]);
 
   function updateItem(idx: number, field: keyof AIShoppingItem, value: string) {
     setItems((prev) =>

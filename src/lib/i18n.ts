@@ -421,6 +421,10 @@ const translations = {
   "transport.fuel": { ru: "Бензин", en: "Fuel" },
   "transport.paidBy": { ru: "платил", en: "paid by" },
   "transport.both": { ru: "Туда-обратно", en: "Round trip" },
+  "food.importExample": {
+    ru: "Мясо - 4 кг - 55.90\nОгурцы - 1 кг\nФисташки - 1 кг - 12.50",
+    en: "Meat - 4 kg - 55.90\nCucumbers - 1 kg\nPistachios - 1 kg - 12.50",
+  },
   "transport.fuelHint": {
     ru: "Бензин делится на всех, кто едет, вместе с водителем",
     en: "Fuel is split among everyone riding, driver included",
@@ -630,6 +634,71 @@ export function plural(
 
 export function t(key: TranslationKey, lang: Lang): string {
   return translations[key]?.[lang] || key;
+}
+
+// Сервер отвечает ошибками на русском; в английской версии показываем перевод.
+// Неизвестный текст остаётся как есть.
+const serverErrors: Record<string, string> = {
+  "Не авторизован": "Not signed in",
+  "Нет доступа к этому ивенту": "You don't have access to this event",
+  "Ивент не найден": "Event not found",
+  "Нет доступа": "Access denied",
+  "Блок не найден": "Block not found",
+  "Название должно содержать минимум 2 символа": "The name must be at least 2 characters",
+  "Позиция не найдена": "Item not found",
+  "Продукты должны быть списком": "Products must be a list",
+  "Некорректный @username": "Invalid @username",
+  "Блюдо с таким названием уже есть": "A dish with this name already exists",
+  "Блюдо не найдено": "Dish not found",
+  "Шаблон не найден": "Template not found",
+  "Участник не найден": "Participant not found",
+  "Укажите товар и сумму": "Enter the item and the amount",
+  "Укажите название блока": "Enter the block name",
+  "Удалить ивент может только его создатель": "Only the creator can delete the event",
+  "Убирать участников может только организатор": "Only the organizer can remove participants",
+  "Тусовка с таким номером не найдена": "No event with this number",
+  "Слишком много участников за раз": "Too many participants at once",
+  "Слишком много попыток, попробуйте через 15 минут": "Too many attempts, try again in 15 minutes",
+  "Слишком много попыток, попробуйте позже": "Too many attempts, try again later",
+  "Свободных мест нет": "No free seats",
+  "Присоединитесь к ивенту по его номеру": "Join the event by its number",
+  "Получатель не участвует в тусовке": "The recipient is not in this event",
+  "Покупка не найдена": "Purchase not found",
+  "Покупатель не участвует в этом ивенте": "The buyer is not in this event",
+  "Перевод не найден": "Transfer not found",
+  "Организатора убрать нельзя": "The organizer can't be removed",
+  "Номер тусовки — 6 цифр": "The event number is 6 digits",
+  "Номер для подтверждения не совпадает": "The confirmation number doesn't match",
+  "Никнейм должен содержать минимум 2 символа": "The nickname must be at least 2 characters",
+  "Неверный пароль": "Wrong password",
+  "Некорректная сумма": "Invalid amount",
+  "Некорректный запрос": "Invalid request",
+  "Не удалось связаться с Telegram": "Could not reach Telegram",
+  "Название обязательно": "The name is required",
+  "Менять доступ может только создатель ивента": "Only the event creator can change access",
+  "ИИ не сформировал список": "The AI did not produce a list",
+  "Изменять ивент могут только его участники": "Only participants can edit the event",
+  "Заявка не найдена": "Sign-up not found",
+  "Вы не участник этого ивента": "You are not in this event",
+  "Вход через Telegram не настроен на сервере": "Telegram sign-in is not set up on the server",
+  "В блоке Меню нет блюд. Сначала добавьте блюда.": "The menu has no dishes. Add dishes first.",
+};
+
+// Ошибки с подставленными данными: русское начало → английское.
+const serverErrorPrefixes: [string, string][] = [
+  ["Некорректный @username: ", "Invalid @username: "],
+  ["Этот участник платил за покупки или переводил деньги", "This participant paid for purchases or sent money"],
+];
+
+export function serverError(message: string, lang: Lang): string {
+  if (lang !== "en") return message;
+  if (serverErrors[message]) return serverErrors[message];
+  for (const [ru, en] of serverErrorPrefixes) {
+    if (message.startsWith(ru)) {
+      return (en + message.slice(ru.length)).replace(". Сначала смените плательщика.", ". Change the payer first.");
+    }
+  }
+  return message;
 }
 
 export const LangContext = createContext<{

@@ -8,7 +8,7 @@ import { FieldRow, PersonField, TextAreaField, TextField, ToggleField } from "@/
 import { useItemActions } from "@/components/event/useItemActions";
 import { AIShoppingListModal } from "@/components/event/AIShoppingListModal";
 import { Sheet, SheetGroup, SheetRow } from "@/components/ui/Sheet";
-import { t, useLang } from "@/lib/i18n";
+import { t, useLang, serverError } from "@/lib/i18n";
 import { Meal } from "@/lib/blocks";
 import { mealLabel } from "@/components/MenuBlock";
 import { formatAmount, formatDateRange } from "@/lib/overview";
@@ -225,7 +225,7 @@ export default function FoodPage() {
             if (!dishSheet.dish) return;
             const res = await eventApi.deleteItem(event.id, menuBlock.id, dishSheet.dish.id);
             if (!res.ok) {
-              actions.setError(res.error || t("section.error", lang));
+              actions.setError(serverError(res.error, lang) || t("section.error", lang));
               return;
             }
             await refresh();
@@ -259,13 +259,15 @@ export default function FoodPage() {
           }}
         />
       )}
-      <AIShoppingListModal
-        open={aiOpen}
-        onClose={() => setAiOpen(false)}
-        eventId={event.id}
-        foodBlockId={foodBlock?.id ?? null}
-        onSaved={refresh}
-      />
+      {aiOpen && (
+        <AIShoppingListModal
+          open
+          onClose={() => setAiOpen(false)}
+          eventId={event.id}
+          foodBlockId={foodBlock?.id ?? null}
+          onSaved={refresh}
+        />
+      )}
     </>
   );
 }
@@ -575,7 +577,7 @@ function ImportSheet({
       saving={saving}
     >
       <SheetGroup label={t("food.importHint", lang)}>
-        <TextAreaField label={t("admin.importTitle", lang)} value={text} onChange={setText} rows={8} autoFocus placeholder={"Мясо - 4 кг - 55.90\nОгурцы - 1 кг\nФисташки - 1 кг - 12.50"} />
+        <TextAreaField label={t("admin.importTitle", lang)} value={text} onChange={setText} rows={8} autoFocus placeholder={t("food.importExample", lang)} />
       </SheetGroup>
     </Sheet>
   );
