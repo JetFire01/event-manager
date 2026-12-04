@@ -1,0 +1,240 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { before, describe, test } from "node:test";
+import { createClient } from "@libsql/client";
+import { addItem, createApp, createEvent, people } from "./helpers.mjs";
+
+// Разделы страницы тусовки: блоки, которые есть у каждой тусовки.
+const SECTIONS = ["date_place", "transport", "tent", "equipment", "food", "menu", "activities", "afterparty"];
+
+const app = await createApp();
+let owner, anna, boris;
+
+before(async () => {
+  await app.start();
+  owner = await app.login(people.owner);
+  anna = await app.login(people.anna);
+  boris = await app.login(people.boris);
+});
+
+// Тусовка организатора, к которой присоединились Аня и Борис.
+async function trio(title) {
+  const event = await createEvent(owner, { title });
+  for (const c of [anna, boris]) assert.equal((await c.post("/api/events/join", { code: event.code })).status, 201);
+  const { blocks } = (await owner.get(event.url)).json;
+  const blockId = (type) => blocks.find((b) => b.type === type).id;
+  return { ...event, blockId };
+}
+const idOf = async (client) => (await client.me()).userId;
+
+describe("разделы тусовки", () => {
+  test("новая тусовка сразу получает все разделы, по одному", async () => {
+    const event = await createEvent(owner, { title: "Без шаблона" });
+    const { blocks } = (await owner.get(event.url)).json;
+    assert.deepEqual(blocks.map((b) => b.type), SECTIONS);
+    assert.ok(blocks.every((b) => b.items.length === 0 && b.config === "{}"));
+  });
+
+  test("шаблон добавляет только вещи по умолчанию, разделы не выбирает", async () => {
+    const template = await owner.post("/api/event-templates", {
+      name: "Сплав",
+      blockTypes: ["menu"],
+      equipmentItems: [
+        { name: " Весло ", quantity: "2 шт", itemMode: "bring" },
+        { name: "Гермомешок", itemMode: "buy" },
+        { name: "  " },
+      ],
+    });
+    assert.equal(template.status, 201, template.text);
+    assert.ok(!("blockTypes" in template.json));
+
+    const event = await createEvent(owner, { eventTypeId: template.json.id });
+    const { blocks } = (await owner.get(event.url)).json;
+    assert.deepEqual(blocks.map((b) => b.type), SECTIONS);
+    const equipment = blocks.find((b) => b.type === "equipment");
+    assert.deepEqual(
+      equipment.items.map((it) => [it.name, JSON.parse(it.data)]),
+      [
+        ["Весло", { itemMode: "bring", quantity: "2 шт" }],
+        ["Гермомешок", { itemMode: "buy" }],
+      ]
+    );
+  });
+});
+
+describe("миграция разделов", () => {
+  const migrations = new URL("../prisma/migrations/", import.meta.url).pathname;
+  const SECTIONS_MIGRATION = "20261204000000_event_sections";
+  const sql = (name) => readFileSync(join(migrations, name, "migration.sql"), "utf8");
+
+  test("старым тусовкам дописываются недостающие разделы, данные не трогаются", async () => {
+    const dir = mkdtempSync(join(process.env.TUSOVKA_TEST_DIR, "migration-"));
+    const db = createClient({ url: `file:${join(dir, "old.db")}` });
+    try {
+      const earlier = readdirSync(migrations)
+        .filter((m) => /^\d/.test(m) && m < SECTIONS_MIGRATION)
+        .sort();
+      for (const m of earlier) await db.executeMultiple(sql(m));
+
+      const at = "2026-06-01T00:00:00.000+00:00";
+      await db.execute({
+        sql: `INSERT INTO "EventTemplate" ("id", "name", "blockTypes", "createdBy", "updatedAt")
+              VALUES ('tpl', 'Шаблон', '["food"]', 'u1', ?)`,
+        args: [at],
+      });
+      for (const id of ["old", "empty"]) {
+        await db.execute({
+          sql: `INSERT INTO "Event" ("id", "title", "createdBy", "updatedAt") VALUES (?, ?, 'u1', ?)`,
+          args: [id, `Тусовка ${id}`, at],
+        });
+      }
+      const block = (id, eventId, type, title, sortOrder, config = "{}") =>
+        db.execute({
+          sql: `INSERT INTO "Block" ("id", "eventId", "type", "title", "config", "sortOrder", "updatedAt")
+                VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          args: [id, eventId, type, title, config, sortOrder, at],
+        });
+      await block("b-food", "old", "food", "Еда", 0, '{"x":1}');
+      await block("b-film", "old", "film", "Плёнка", 1);
+      await block("b-tent", "old", "tent", "Мои палатки", 5);
+
+      await db.executeMultiple(sql(SECTIONS_MIGRATION));
+
+      const rows = async (eventId) =>
+        (await db.execute({
+          sql: `SELECT "id", "type", "title", "config", "sortOrder", "updatedAt" FROM "Block"
+                WHERE "eventId" = ? ORDER BY "sortOrder", "type"`,
+          args: [eventId],
+        })).rows;
+
+      const old = await rows("old");
+      // Свои блоки остались как были, недостающие разделы — после них.
+      assert.deepEqual(
+        old.slice(0, 3).map((r) => [r.id, r.type, r.title, r.config, r.sortOrder]),
+        [
+          ["b-food", "food", "Еда", '{"x":1}', 0],
+          ["b-film", "film", "Плёнка", "{}", 1],
+          ["b-tent", "tent", "Мои палатки", "{}", 5],
+        ]
+      );
+      const added = old.slice(3);
+      assert.deepEqual(
+        added.map((r) => r.type),
+        SECTIONS.filter((t) => !["food", "tent"].includes(t))
+      );
+      assert.ok(added.every((r) => r.sortOrder > 5 && r.config === "{}"));
+      assert.ok(added.every((r) => /^c[0-9a-f]{24}$/.test(r.id)));
+      assert.ok(added.every((r) => !Number.isNaN(Date.parse(r.updatedAt))));
+
+      const empty = await rows("empty");
+      assert.deepEqual(empty.map((r) => r.type), SECTIONS);
+      assert.deepEqual(empty.map((r) => r.title), [
+        "Дата и место",
+        "Транспорт",
+        "Палатки и ночлег",
+        "Материалы и оснастка",
+        "Еда и продукты",
+        "Меню",
+        "События и мероприятия",
+        "Комментарии афтепати",
+      ]);
+
+      const columns = (await db.execute(`PRAGMA table_info("EventTemplate")`)).rows.map((r) => r.name);
+      assert.ok(!columns.includes("blockTypes"));
+      assert.equal((await db.execute(`SELECT "name" FROM "EventTemplate"`)).rows[0].name, "Шаблон");
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("переводы в разделе «Деньги»", () => {
+  test("отмечает отправитель, сумма и получатель проверяются", async () => {
+    const event = await trio("Переводы");
+    const [ownerId, annaId] = [await idOf(owner), await idOf(anna)];
+    const url = `${event.url}/transfers`;
+    for (const body of [
+      { toUserId: ownerId, amount: 0 },
+      { toUserId: ownerId, amount: -5 },
+      { toUserId: ownerId, amount: "100" },
+      { toUserId: ownerId, amount: 1e8 },
+      { toUserId: annaId, amount: 100 },
+      { toUserId: "nobody", amount: 100 },
+      { amount: 100 },
+    ]) {
+      assert.equal((await anna.post(url, body)).status, 400, JSON.stringify(body));
+    }
+    const res = await anna.post(url, { toUserId: ownerId, amount: 100.005, fromUserId: ownerId });
+    assert.equal(res.status, 201, res.text);
+    assert.equal(res.json.fromUserId, annaId);
+    assert.equal(res.json.amount, 100.01);
+    const { transfers } = (await owner.get(event.url)).json;
+    assert.deepEqual(
+      transfers.map((t) => [t.fromUserId, t.toUserId, t.amount]),
+      [[annaId, ownerId, 100.01]]
+    );
+
+    const stranger = await createEvent(boris, { title: "Чужая" });
+    assert.equal((await anna.post(`${stranger.url}/transfers`, { toUserId: ownerId, amount: 1 })).status, 403);
+  });
+
+  test("отменить могут отправитель, получатель и организатор", async () => {
+    const event = await trio("Отмена переводов");
+    const [annaId, borisId] = [await idOf(anna), await idOf(boris)];
+    const url = `${event.url}/transfers`;
+    const send = async () => (await anna.post(url, { toUserId: borisId, amount: 50 })).json.id;
+
+    const first = await send();
+    const second = await send();
+    const third = await send();
+    assert.equal((await owner.del(`${url}?transferId=nope`)).status, 404);
+    assert.equal((await anna.del(`${url}?transferId=${first}`)).status, 200);
+    assert.equal((await boris.del(`${url}?transferId=${second}`)).status, 200);
+    assert.equal((await owner.del(`${url}?transferId=${third}`)).status, 200);
+    assert.deepEqual((await owner.get(event.url)).json.transfers, []);
+
+    // Третий участник чужой перевод не трогает.
+    const fromBoris = (await boris.post(url, { toUserId: await idOf(owner), amount: 10 })).json.id;
+    assert.equal((await anna.del(`${url}?transferId=${fromBoris}`)).status, 403);
+    // Участник с переводами не удаляется из тусовки.
+    assert.equal((await owner.del(`${event.url}/participants?userId=${annaId}`)).status, 200);
+    assert.equal((await owner.del(`${event.url}/participants?userId=${borisId}`)).status, 409);
+  });
+});
+
+describe("авторы заметок и блюд", () => {
+  test("заметку удаляют автор и организатор, правка автора не меняет", async () => {
+    const event = await trio("Заметки");
+    const block = event.blockId("afterparty");
+    const items = `${event.url}/blocks/${block}/items`;
+    const annaId = await idOf(anna);
+
+    const res = await anna.post(items, { name: "Взять больше воды", data: { authorUserId: "someone" } });
+    assert.equal(res.status, 201, res.text);
+    assert.equal(JSON.parse(res.json.data).authorUserId, annaId);
+
+    const patched = await boris.patch(items, { itemId: res.json.id, name: "Взять ещё больше воды", data: { authorUserId: "x" } });
+    assert.equal(patched.status, 200, patched.text);
+    assert.equal(JSON.parse(patched.json.data).authorUserId, annaId);
+
+    assert.equal((await boris.del(`${items}?itemId=${res.json.id}`)).status, 403);
+    assert.equal((await anna.del(`${items}?itemId=${res.json.id}`)).status, 200);
+    const other = await addItem(boris, event, block, "Купить фонарик");
+    assert.equal((await owner.del(`${items}?itemId=${other}`)).status, 200);
+  });
+
+  test("блюдо меню хранит предложившего", async () => {
+    const event = await trio("Меню");
+    const block = event.blockId("menu");
+    const items = `${event.url}/blocks/${block}/items`;
+    const borisId = await idOf(boris);
+    const dish = await addItem(boris, event, block, "Плов", { day: 1, meal: "dinner", suggestedByUserId: borisId });
+
+    const patched = await anna.patch(items, { itemId: dish, data: { day: 1, meal: "dinner", suggestedByUserId: await idOf(anna) } });
+    assert.equal(patched.status, 200, patched.text);
+    assert.equal(JSON.parse(patched.json.data).suggestedByUserId, borisId);
+    assert.equal((await anna.del(`${items}?itemId=${dish}`)).status, 403);
+    assert.equal((await boris.del(`${items}?itemId=${dish}`)).status, 200);
+  });
+});

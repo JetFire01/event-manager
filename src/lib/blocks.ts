@@ -143,6 +143,20 @@ export const BLOCK_TYPES: Record<BlockType, BlockTypeConfig> = {
   },
 };
 
+// Блоки, которые есть у каждой тусовки: создаются вместе с ней (старым тусовкам их
+// дописала миграция 20261204000000_event_sections). Заполнять их или нет — решает
+// организатор.
+export const EVENT_SECTION_BLOCKS: BlockType[] = [
+  "date_place",
+  "transport",
+  "tent",
+  "equipment",
+  "food",
+  "menu",
+  "activities",
+  "afterparty",
+];
+
 export function getBlockConfig(type: string): BlockTypeConfig | undefined {
   return BLOCK_TYPES[type as BlockType];
 }
@@ -244,3 +258,9 @@ export function buyerLabel(
   }
   return typeof buyerName === "string" ? buyerName : "";
 }
+
+// Позиции с автором: удалить может только автор или организатор, правка автора не меняет.
+export const AUTHOR_KEYS: Record<string, string> = {
+  menu: "suggestedByUserId",
+  afterparty: "authorUserId",
+};

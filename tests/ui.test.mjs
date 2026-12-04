@@ -71,7 +71,7 @@ describe("главная", () => {
       await s.press("Создать тусовку");
       await s.fill(s.input("Название"), "Поход на озеро");
       await s.press("Создать");
-      await waitFor("админка тусовки", () => /^\/event\/[^/]+\/admin$/.test(s.path()));
+      await waitFor("обзор тусовки", () => /^\/event\/[^/]+\/overview$/.test(s.path()));
       await s.press("← Назад");
       await s.waitForPath("/");
       await s.waitForText("Поход на озеро", "1 участн.");
@@ -109,7 +109,7 @@ describe("главная", () => {
   test("чужая тусовка не открывается и не видна в списке", async () => {
     const event = await createEvent(owner, { title: "Только для своих" });
     await withScreen({ client: gosha }, async (s) => {
-      await s.open(`/event/${event.id}/statistics`);
+      await s.open(`/event/${event.id}/overview`);
       await s.page.waitForNetworkIdle();
       await s.waitForText("Нет доступа к этой тусовке");
       assert.ok(!(await s.sees("Только для своих")));
@@ -198,10 +198,9 @@ describe("шаблоны", () => {
     for (const body of [
       {
         name: "Шашлыки",
-        blockTypes: ["food", "tent"],
         equipmentItems: [{ name: "Котёл", quantity: "1 шт", itemMode: "buy" }],
       },
-      { name: "Сплав", blockTypes: ["menu"], equipmentItems: [] },
+      { name: "Сплав", equipmentItems: [] },
     ]) {
       assert.equal((await owner.post("/api/event-templates", body)).status, 201);
     }
@@ -214,9 +213,10 @@ describe("шаблоны", () => {
       };
       await s.open();
       await s.press("Шаблоны");
-      // Карточка: разделы и сводка вещей.
-      await s.waitForText("Палатки", "котёл", "нет");
+      // Карточка: сводка вещей; разделы шаблон больше не выбирает.
+      await s.waitForText("котёл", "нет");
       assert.ok(!(await s.sees("Базовый расход")));
+      assert.ok(!(await s.sees("Разделы")));
 
       await s.press("Изменить", "Шашлыки");
       await s.page.waitForSelector(modal);
@@ -224,8 +224,6 @@ describe("шаблоны", () => {
       for (const value of ["Шашлыки", "Котёл", "1 шт"]) {
         assert.ok((await fields()).includes(value), `нет «${value}»`);
       }
-      assert.ok(await s.isChosen("Еда"));
-      assert.ok(!(await s.isChosen("Меню")));
       assert.ok(!(await s.sees("Базовый расход продуктов")));
 
       // Брошенный черновик не попадает ни в другой шаблон, ни обратно в этот.
@@ -239,8 +237,6 @@ describe("шаблоны", () => {
       assert.equal(await s.value(s.hinted("Например: Шашлыки")), "Шашлыки");
 
       await s.fill(s.hinted("Например: Шашлыки"), "Шашлыки у реки");
-      await s.press("Палатки");
-      await s.press("Меню");
       await s.press("Взять своё");
       await save(s);
       await closed(s);
@@ -264,7 +260,7 @@ describe("шаблоны", () => {
     assert.deepEqual(saved.map((t) => t.name).sort(), ["Сплав", "Шашлыки у реки"]);
     const edited = saved.find((t) => t.name === "Шашлыки у реки");
     assert.ok(!("foodNorms" in edited));
-    assert.deepEqual(JSON.parse(edited.blockTypes), ["food", "menu"]);
+    assert.ok(!("blockTypes" in edited));
     assert.deepEqual(JSON.parse(edited.equipmentItems), [
       { name: "Котёл", quantity: "1 шт", itemMode: "bring" },
     ]);
@@ -343,7 +339,6 @@ describe("окна", () => {
     }));
     const created = await owner.post("/api/event-templates", {
       name: "Длинный",
-      blockTypes: ["food"],
       equipmentItems,
     });
     assert.equal(created.status, 201);
@@ -357,16 +352,6 @@ describe("окна", () => {
       });
     }
     assert.equal((await owner.del(`/api/event-templates/${created.json.id}`)).status, 200);
-  });
-
-  test("окно со списком блоков листается на телефоне", async () => {
-    const event = await trip("Окно блоков");
-    await withScreen({ client: owner, phone: true }, async (s) => {
-      await s.open(`${event.page}/admin`);
-      await s.press("Добавить блок");
-      await s.page.waitForSelector(modal);
-      await reachesBothEnds(s, `${modal} h2`, `${modal} .grid button:last-child`);
-    });
   });
 
   test("окно новой тусовки листается на низком экране", () =>
@@ -394,7 +379,7 @@ describe("опросник", () => {
           await s.fill(s.input("Дата приезда"), "2026-12-06");
         }
         await s.press("Сохранить ответы");
-        await s.waitForPath(`${event.page}/statistics`);
+        await s.waitForPath(`${event.page}/overview`);
       }
       await s.open(`${event.page}/survey`);
       await waitFor("сохранённый ответ", () => s.isChosen("Не пью"));
@@ -449,64 +434,28 @@ describe("опросник", () => {
       assert.ok(save.bottom <= tabs.top + 1, `кнопка до ${save.bottom}, вкладки с ${tabs.top}`);
       assert.ok(tabs.top - save.bottom < 40, "кнопка висит далеко от нижнего края");
 
-      await s.click("nav.fixed a[href$='/admin']");
-      await s.waitForPath(`${event.page}/admin`);
+      await s.click("nav.fixed a[href$='/overview']");
+      await s.waitForPath(`${event.page}/overview`);
       await s.press("← Назад");
       await s.waitForPath("/");
     });
   });
 });
 
-describe("деньги на экране", () => {
-  const row = (s, name) =>
-    s.page.$$eval(
-      "tbody tr",
-      (rows, n) =>
-        rows
-          .map((r) => [...r.cells].map((c) => c.innerText.trim()))
-          .find((cells) => cells[0] === n),
-      name
-    );
-
-  test("покупка, внесённая в админке, попадает в расчёт", async () => {
-    const event = await trip("Расчёт");
-    await addBlock(owner, event, "custom");
-    await withScreen({ client: owner }, async (s) => {
-      await s.open(`${event.page}/admin`);
-      await s.press("Добавить");
-      await s.fill(s.hinted("Название"), "Дрова");
-      await s.fill(s.hinted("Цена"), "90.50");
-      await s.page.select("form select", ownerId);
-      await s.page.$eval("form", (form) => form.requestSubmit());
-      await s.waitForText("Дрова");
-      await s.press("Статистика");
-      await s.waitForText("Общие затраты: 90.50");
-      assert.deepEqual(await row(s, "Owner"), [
-        "Owner", "+90.50", "45.25", "—", "—", "—", "+45.25", "Ему должны",
-      ]);
-      assert.deepEqual(await row(s, "Гоша"), [
-        "Гоша", "—", "45.25", "—", "—", "—", "-45.25", "45.25 → Owner",
-      ]);
-    });
-    await withScreen({ client: gosha, phone: true }, async (s) => {
-      await s.open(`${event.page}/statistics`);
-      await s.waitForText("+45.25", "-45.25");
-    });
-  });
-
-  test("чужая покупка появляется без перезагрузки страницы", async () => {
+describe("обновление без перезагрузки", () => {
+  test("чужая покупка появляется в «Деньгах» сама", async () => {
     const event = await trip("Обновление");
     const block = await addBlock(owner, event, "custom");
     await withScreen({ client: gosha }, async (s) => {
-      await s.open(`${event.page}/statistics`);
-      await s.waitForText("Финансы");
+      await s.open(`${event.page}/money`);
+      await s.waitForText("Потрачено всего\n0");
       // Сразу после открытия, до первого опроса: такое изменение тоже нельзя пропустить.
       await addItem(owner, event, block, "Лодка", { cost: 40, buyerUserId: ownerId });
-      await waitFor("новая сумма", () => s.sees("Общие затраты: 40.00"), 20_000);
-      assert.equal((await row(s, "Гоша")).at(-1), "20.00 → Owner");
+      await waitFor("новая сумма", () => s.sees("Потрачено всего\n40"), 20_000);
+      await s.waitForText("Лодка", "Гоша → Owner");
       // И следующее, когда страница уже обновлялась.
       await addItem(owner, event, block, "Весло", { cost: 20, buyerUserId: ownerId });
-      await waitFor("вторая сумма", () => s.sees("Общие затраты: 60.00"), 20_000);
+      await waitFor("вторая сумма", () => s.sees("Потрачено всего\n60"), 20_000);
 
       // Без изменений страница данные заново не грузит.
       let loads = 0;
@@ -519,13 +468,14 @@ describe("деньги на экране", () => {
     });
   });
 
-  test("в опроснике и админке чужие изменения тоже появляются сами", async () => {
+  test("в опроснике и «Вещах» чужие изменения тоже появляются сами", async () => {
     const event = await trip("Обновление везде");
-    const block = await addBlock(owner, event, "equipment");
-    for (const page of ["survey", "admin"]) {
+    const { blocks } = (await owner.get(event.url)).json;
+    const block = blocks.find((b) => b.type === "equipment").id;
+    for (const page of ["survey", "items"]) {
       await withScreen({ client: gosha }, async (s) => {
         await s.open(`${event.page}/${page}`);
-        await s.waitForText("Материалы и оснастка");
+        await s.waitForText(page === "survey" ? "Материалы и оснастка" : "Вещи");
         await addItem(owner, event, block, `Вещь для ${page}`, { itemMode: "bring" });
         await waitFor("новая вещь", () => s.sees(`Вещь для ${page}`), 20_000);
       });
@@ -534,16 +484,272 @@ describe("деньги на экране", () => {
 
   test("чужое удаление тоже видно без перезагрузки страницы", async () => {
     const event = await trip("Удаление");
-    const block = await addBlock(owner, event, "equipment");
+    const { blocks } = (await owner.get(event.url)).json;
+    const block = blocks.find((b) => b.type === "equipment").id;
     const old = await addItem(owner, event, block, "Старая вещь", { itemMode: "bring" });
     await addItem(owner, event, block, "Новая вещь", { itemMode: "bring" });
     await withScreen({ client: gosha }, async (s) => {
-      await s.open(`${event.page}/admin`);
+      await s.open(`${event.page}/items`);
       await s.waitForText("Старая вещь");
       const gone = await owner.del(`${event.url}/blocks/${block}/items?itemId=${old}`);
       assert.equal(gone.status, 200);
       await waitFor("пропала вещь", async () => !(await s.sees("Старая вещь")), 20_000);
       assert.ok(await s.sees("Новая вещь"));
+    });
+  });
+});
+
+describe("страница тусовки", () => {
+  const SECTIONS = [
+    "Обзор", "Участники", "Даты", "Транспорт", "Ночлег",
+    "Вещи", "Еда и покупки", "Активности", "Деньги", "Заметки",
+  ];
+  const sectionNav = "nav[aria-label='Разделы']";
+
+  test("разделы переключаются, неизвестный раздел — 404", async () => {
+    const event = await trip("Разделы");
+    await withScreen({ client: gosha }, async (s) => {
+      await s.open(event.page);
+      await s.waitForPath(`${event.page}/overview`);
+      await s.waitForText("Разделы", ...SECTIONS.slice(1));
+      const links = await s.page.$$eval(`${sectionNav} a`, (list) =>
+        list.map((a) => [a.innerText.trim(), new URL(a.href).pathname])
+      );
+      assert.deepEqual(
+        links.map(([label]) => label),
+        SECTIONS
+      );
+      await s.click(`${sectionNav} a[href$='/dates']`);
+      await s.waitForPath(`${event.page}/dates`);
+      await s.waitForText("Даты ещё не заданы");
+      assert.equal(await s.page.$eval(`${sectionNav} [aria-current=page]`, (a) => a.innerText), "Даты");
+      await s.click(`${sectionNav} a[href$='/money']`);
+      await s.waitForPath(`${event.page}/money`);
+      await s.waitForText("Потрачено всего", "Расходы · 0");
+      await s.press("Событие");
+      await s.waitForPath(`${event.page}/overview`);
+    });
+    await withScreen({ client: gosha }, async (s) => {
+      s.allowServerErrors = true;
+      const res = await s.page.goto(`${s.base}${event.page}/nope`);
+      assert.equal(res.status(), 404);
+    });
+  });
+
+  test("сбой при загрузке тусовки: сообщение и «Повторить»", async () => {
+    const event = await trip("Сбой загрузки");
+    await withScreen({ client: gosha }, async (s) => {
+      s.allowServerErrors = true;
+      let failing = true;
+      await s.page.setRequestInterception(true);
+      s.page.on("request", (r) =>
+        failing && r.url().endsWith(event.url) ? r.respond({ status: 500, body: "сбой" }) : r.continue()
+      );
+      await s.open(`${event.page}/overview`);
+      await s.waitForText("Не удалось загрузить тусовку");
+      failing = false;
+      await s.press("Повторить");
+      await s.waitForText("Сбой загрузки", "Номер тусовки");
+      await s.waitForNoText("Не удалось загрузить тусовку");
+    });
+  });
+
+  test("на телефоне полоса разделов листается к открытому разделу", async () => {
+    const event = await trip("Разделы на телефоне");
+    await withScreen({ client: gosha, phone: true }, async (s) => {
+      await s.open(`${event.page}/notes`);
+      await s.waitForText("Заметки на будущее");
+      const nav = await s.rect(sectionNav);
+      const active = await s.rect(`${sectionNav} [aria-current=page]`);
+      assert.ok(active.right <= nav.right + 1 && active.left >= nav.left - 1, "«Заметки» за краем экрана");
+      const page = await s.page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert.equal(page, 0, "страница шире экрана");
+    });
+  });
+
+  test("«Я перевёл» отмечает перевод и уменьшает долг", async () => {
+    const event = await trip("Деньги");
+    const { blocks } = (await owner.get(event.url)).json;
+    const food = blocks.find((b) => b.type === "food").id;
+    await addItem(owner, event, food, "Гречка", { cost: 300, buyerUserId: ownerId });
+    await withScreen({ client: gosha }, async (s) => {
+      s.page.on("dialog", (d) => d.accept());
+      await s.open(`${event.page}/money`);
+      await s.waitForText("Потрачено всего", "Гоша → Owner", "Гречка", "платил Owner");
+      await s.press("Я перевёл");
+      await s.waitForText("✓ переведено", "все переведены");
+      const { transfers } = (await gosha.get(event.url)).json;
+      assert.deepEqual(transfers.map((t) => [t.toUserId, t.amount]), [[ownerId, 150]]);
+      await s.press("✓ переведено");
+      await s.waitForText("Я перевёл");
+      assert.deepEqual((await gosha.get(event.url)).json.transfers, []);
+    });
+  });
+
+  test("цена активности делится на записавшихся", async () => {
+    const event = await trip("Активность");
+    await withScreen({ client: owner }, async (s) => {
+      await s.open(`${event.page}/activities`);
+      await s.press("Изменить");
+      await s.press("Добавить");
+      await s.waitForText("Новая активность", "Кто покупал");
+      await s.fill(s.hinted("Рафтинг на порогах"), "Рафтинг");
+      await s.fill('input[aria-label="Цена"]', "90");
+      await s.page.select('select[aria-label="Кто покупал"]', ownerId);
+      await s.press("Добавить", "Новая активность");
+      await s.waitForNoText("Новая активность");
+      await s.waitForText("90, платил Owner");
+      await s.press("Готово");
+      await s.press("Я участвую");
+      await s.waitForText("Ты идёшь", "90 с человека");
+      // Гоша записался — цена делится на двоих.
+      const { blocks } = (await owner.get(event.url)).json;
+      const [item] = blocks.find((b) => b.type === "activities").items;
+      assert.deepEqual(JSON.parse(item.data), { cost: 90, buyerUserId: ownerId, buyerName: "Owner" });
+      const claim = { blockItemId: item.id, claimType: "opt_in" };
+      assert.equal((await gosha.post(`${event.url}/claims`, claim)).status, 200);
+      await waitFor("цена на двоих", () => s.sees("45 с человека"), 20_000);
+    });
+    await withScreen({ client: gosha }, async (s) => {
+      await s.open(`${event.page}/money`);
+      await s.waitForText("Рафтинг", "делим на 2 участников", "Гоша → Owner");
+    });
+  });
+
+  test("транспорт туда-обратно: регистрируем один раз, записываемся в каждую сторону", async () => {
+    // Присоединяется Аня: у Гоши в этих тестах уже почти исчерпан лимит присоединений.
+    const created = await createEvent(owner, { title: "Туда-обратно" });
+    assert.equal((await anna.post("/api/events/join", { code: created.code })).status, 201);
+    const event = { ...created, page: `/event/${created.id}` };
+    await withScreen({ client: owner }, async (s) => {
+      await s.open(`${event.page}/transport`);
+      await s.press("Изменить");
+      await s.press("Добавить");
+      await s.waitForText("Новый транспорт", "Сумма за бензин");
+      assert.ok(!(await s.sees("Средняя цена на всех")));
+      assert.ok(!(await s.sees("Водитель платит сам")));
+      await s.fill(s.hinted("Toyota Hilux"), "Хайлюкс");
+      await s.press("Туда-обратно");
+      await s.waitForText("Обратная дорога", "половина делится на тех, кто едет туда");
+      await s.fill('input[aria-label="Сумма за бензин"]', "90");
+      await s.page.select('select[aria-label="Кто заплатил"]', ownerId);
+      await s.press("Добавить", "Новый транспорт");
+      await s.waitForNoText("Новый транспорт");
+      await s.waitForText("туда-обратно");
+
+      const { blocks } = (await owner.get(event.url)).json;
+      const [car] = blocks.find((b) => b.type === "transport").items;
+      const data = JSON.parse(car.data);
+      assert.equal(data.direction, "both");
+      assert.equal(data.fuelCost, 90);
+      assert.ok(!("sharedFuel" in data) && !("driverPays" in data));
+      // Аня едет только туда.
+      const claim = { blockItemId: car.id, claimType: "book_seat" };
+      assert.equal((await anna.post(`${event.url}/claims`, claim)).status, 200);
+
+      await s.press("Готово");
+      await waitFor("Аня едет туда", () => s.sees("Хайлюкс\n2/4"), 20_000);
+      assert.ok(!(await s.sees("Без места")));
+      await s.press("Обратно");
+      // Обратно Аня не записана: в машине только водитель, Аня — без места.
+      await s.waitForText("Хайлюкс\n1/4", "пока никто", "Без места · 1");
+    });
+    await withScreen({ client: anna }, async (s) => {
+      // Туда 45 на Owner и Аню, обратно 45 — только Owner.
+      await s.open(`${event.page}/money`);
+      await s.waitForText("Хайлюкс", "пополам: туда — на 2 участников, обратно — на 1 участника", "Аня → Owner");
+      await s.waitForText("22.5");
+    });
+  });
+
+  test("номер видят все, доступ меняет только организатор", async () => {
+    const event = await trip("Доступ");
+    const code = `${event.code.slice(0, 3)} ${event.code.slice(3)}`;
+    await withScreen({ client: gosha }, async (s) => {
+      await s.open(`${event.page}/overview`);
+      await s.waitForText("Номер тусовки", code);
+      assert.ok(await s.has("Скопировать"));
+      assert.ok(!(await s.has("С паролем")));
+      assert.ok(!(await s.has("Сохранить")));
+    });
+    await withScreen({ client: owner }, async (s) => {
+      await s.open(`${event.page}/overview`);
+      await s.waitForText(code);
+      await s.press("С паролем");
+      await s.press("Сохранить");
+      await s.waitForText("Пароль — минимум 4 символа");
+      await s.fill(s.hinted("Пароль"), "сосна");
+      await s.press("Сохранить");
+      await s.waitForText("Сохранено");
+      assert.equal((await owner.get(event.url)).json.hasPassword, true);
+      await s.press("Открытый");
+      await s.press("Сохранить");
+      await waitFor("тусовка открыта", async () => !(await owner.get(event.url)).json.hasPassword);
+    });
+  });
+
+  test("описание меняется в шапке тусовки", async () => {
+    const event = await trip("Описание");
+    await withScreen({ client: gosha }, async (s) => {
+      await s.open(`${event.page}/overview`);
+      await s.press("Добавить описание");
+      await s.fill("textarea", "Берём байдарки");
+      await s.press("Сохранить");
+      await s.waitForText("Берём байдарки");
+      assert.equal((await owner.get(event.url)).json.description, "Берём байдарки");
+    });
+  });
+
+  test("обзор собирает мои данные из разделов и обновляется сам", async () => {
+    const event = await trip("Обзор");
+    const goshaId = (await gosha.me()).userId;
+    await addBlock(owner, event, "date_place", DATES);
+    const transport = await addBlock(owner, event, "transport");
+    const car = await addItem(owner, event, transport, "Нива", {
+      transportType: "car",
+      totalSeats: 4,
+      fuelBuyerUserId: ownerId,
+    });
+    const tents = await addBlock(owner, event, "tent");
+    const tent = await addItem(owner, event, tents, "Шатёр", { totalSeats: 3 });
+    const gear = await addBlock(owner, event, "equipment");
+    const pot = await addItem(owner, event, gear, "Котелок", { itemMode: "bring", quantity: "2 шт" });
+    await addItem(owner, event, gear, "Топор", { itemMode: "bring" });
+    const food = await addBlock(owner, event, "food");
+    await addItem(owner, event, food, "Хлеб", { cost: 12, buyerUserId: goshaId, quantity: "2 батона" });
+    for (const [blockItemId, claimType] of [[car, "book_seat"], [tent, "book_spot"], [pot, "bring"]]) {
+      assert.equal((await gosha.post(`${event.url}/claims`, { blockItemId, claimType })).status, 200);
+    }
+
+    await withScreen({ client: gosha }, async (s) => {
+      await s.open(`${event.page}/overview`);
+      await s.waitForText("Ты едешь 5–8 декабря", "Еду");
+      const tiles = await s.page.$$eval("section a[href]", (list) =>
+        list.map((a) => [new URL(a.href).pathname.split("/").pop(), a.innerText.split("\n")])
+      );
+      assert.deepEqual(tiles, [
+        ["transport", ["Транспорт", "Нива"]],
+        ["lodging", ["Ночлег", "Шатёр"]],
+        ["items", ["Везу", "1 вещь"]],
+        ["money", ["Баланс", "6"]],
+      ]);
+      const groups = await s.page.$$eval("main h3", (list) =>
+        list.map((h) => [
+          h.innerText,
+          [...h.nextElementSibling.children].map((row) => row.innerText.split("\n")),
+        ])
+      );
+      assert.deepEqual(groups, [
+        ["Дорога", [["Еду на", "Нива"], ["С тобой едут", "Owner · 1 из 3 мест"]]],
+        ["Ночлег", [["Шатёр", "1 из 3 мест"]]],
+        ["Беру с собой", [["Котелок", "2 шт"]]],
+        ["Покупаю", [["Хлеб · 2 батона", "Еда и продукты", "12"]]],
+        ["Деньги", [["Owner → тебе", "6"], ["Оплачено тобой", "12"], ["Твоя доля расходов", "6"]]],
+      ]);
+
+      await addItem(owner, event, food, "Сыр", { cost: 8, buyerUserId: goshaId });
+      await waitFor("новая покупка", () => s.sees("Сыр"), 20_000);
+      await s.waitForText("Owner → тебе\n10");
     });
   });
 });

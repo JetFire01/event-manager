@@ -36,7 +36,7 @@ export async function GET(
       },
       participants: {
         include: {
-          user: { select: { id: true, nickname: true } },
+          user: { select: { id: true, nickname: true, telegramUsername: true } },
           surveyResponses: true,
         },
       },
@@ -45,6 +45,11 @@ export async function GET(
           buyer: { select: { id: true, nickname: true } },
         },
         orderBy: { createdAt: "desc" },
+      },
+      invites: { select: { telegramUsername: true }, orderBy: { createdAt: "asc" } },
+      transfers: {
+        select: { id: true, fromUserId: true, toUserId: true, amount: true },
+        orderBy: { createdAt: "asc" },
       },
     },
   });

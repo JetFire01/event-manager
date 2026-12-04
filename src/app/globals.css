@@ -13,6 +13,12 @@
   --color-warning: var(--app-warning);
   --color-border: var(--app-border);
   --color-border-light: var(--app-border-light);
+  --color-positive: var(--app-positive);
+  --color-positive-soft: var(--app-positive-soft);
+  --color-negative: var(--app-negative);
+  --color-accent-soft: var(--app-accent-soft);
+  --color-notice: var(--app-notice);
+  --color-notice-soft: var(--app-notice-soft);
   --radius-apple: 12px;
   --radius-apple-lg: 16px;
   --shadow-apple: var(--app-shadow);
@@ -34,6 +40,13 @@
   --app-border-light: #E8E8ED;
   --app-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
   --app-shadow-lg: 0 4px 24px rgba(0, 0, 0, 0.12);
+  /* Текст и плашки статусов (страница тусовки) */
+  --app-positive: #248A3D;
+  --app-positive-soft: #E3F3E7;
+  --app-negative: #D70015;
+  --app-accent-soft: #E5F0FD;
+  --app-notice: #B25000;
+  --app-notice-soft: #FFF4E5;
 }
 
 html[data-theme="dark"] {
@@ -51,6 +64,12 @@ html[data-theme="dark"] {
   --app-border-light: #38383A;
   --app-shadow: 0 2px 12px rgba(0, 0, 0, 0.32);
   --app-shadow-lg: 0 4px 24px rgba(0, 0, 0, 0.48);
+  --app-positive: #30D158;
+  --app-positive-soft: rgba(48, 209, 88, 0.18);
+  --app-negative: #FF6961;
+  --app-accent-soft: rgba(10, 132, 255, 0.2);
+  --app-notice: #FF9F0A;
+  --app-notice-soft: rgba(255, 159, 10, 0.16);
 }
 
 body {

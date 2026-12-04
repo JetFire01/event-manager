@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { touchEvent } from "@/lib/activity";
 import { getCurrentUser } from "@/lib/auth";
 import { isParticipant } from "@/lib/event-access";
+import { AUTHOR_KEYS } from "@/lib/blocks";
 
 export async function POST(
   request: NextRequest,
@@ -39,6 +40,9 @@ export async function POST(
       meal: data.meal,
       suggestedByUserId: user.userId,
     };
+  }
+  if (block.type === "afterparty") {
+    data = { ...data, authorUserId: user.userId };
   }
 
   const item = await prisma.blockItem.create({
@@ -89,10 +93,20 @@ export async function PATCH(
 
   const existing = await prisma.blockItem.findUnique({
     where: { id: itemId },
-    select: { blockId: true },
+    select: { blockId: true, data: true, block: { select: { type: true } } },
   });
   if (!existing || existing.blockId !== blockId) {
     return NextResponse.json({ error: "Позиция не найдена" }, { status: 404 });
+  }
+
+  // Автор блюда меню и заметки не меняется правкой: от него зависит, кто может удалить.
+  const authorKey = AUTHOR_KEYS[existing.block.type];
+  if (authorKey && data.data && typeof data.data === "object") {
+    let author: unknown = null;
+    try {
+      author = JSON.parse(existing.data)[authorKey] ?? null;
+    } catch {}
+    data.data = { ...data.data, [authorKey]: author };
   }
 
   const item = await prisma.blockItem.update({
@@ -148,13 +162,14 @@ export async function DELETE(
     return NextResponse.json({ error: "Позиция не найдена" }, { status: 404 });
   }
 
-  if (item.block.type === "menu") {
+  const authorKey = AUTHOR_KEYS[item.block.type];
+  if (authorKey) {
     const isAdmin = item.block.event.createdBy === user.userId;
-    let parsed: { suggestedByUserId?: string | null } = {};
+    let parsed: Record<string, unknown> = {};
     try {
       parsed = JSON.parse(item.data);
     } catch {}
-    const ownerId = parsed.suggestedByUserId ?? null;
+    const ownerId = parsed[authorKey] ?? null;
     const isOwner = ownerId !== null && ownerId === user.userId;
     if (!isAdmin && !isOwner) {
       return NextResponse.json({ error: "Нет доступа" }, { status: 403 });

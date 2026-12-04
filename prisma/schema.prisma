@@ -44,6 +44,7 @@ model Event {
   participants Participant[]
   purchases    Purchase[]
   invites      EventInvite[]
+  transfers    Transfer[]
   eventType    EventTemplate? @relation(fields: [eventTypeId], references: [id], onDelete: SetNull)
 
   @@index([eventTypeId])
@@ -52,7 +53,6 @@ model Event {
 model EventTemplate {
   id              String   @id @default(cuid())
   name            String
-  blockTypes      String   @default("[]")
   equipmentItems  String   @default("[]")
   createdBy       String
   createdAt       DateTime @default(now())
@@ -196,4 +196,19 @@ model EventInvite {
 
   @@unique([eventId, telegramUsername])
   @@index([telegramUsername])
+}
+
+// Отмеченный перевод «кто кому» в разделе «Деньги». Учитывается в расчёте как выплата:
+// долг гасится, а если расходы потом изменятся, появится новый остаток.
+model Transfer {
+  id         String   @id @default(cuid())
+  eventId    String
+  fromUserId String
+  toUserId   String
+  amount     Float
+  createdAt  DateTime @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId])
 }

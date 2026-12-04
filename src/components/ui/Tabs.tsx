@@ -3,13 +3,19 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { ReactNode } from "react";
+
 interface Tab {
   label: string;
   href: string;
   icon?: ReactNode;
+  // Своё правило подсветки, если вкладка объединяет несколько страниц.
+  isActive?: (pathname: string) => boolean;
 }
 
-import { ReactNode } from "react";
+function tabIsActive(tab: Tab, pathname: string) {
+  return tab.isActive ? tab.isActive(pathname) : pathname === tab.href;
+}
 
 interface TabsProps {
   tabs: Tab[];
@@ -21,7 +27,7 @@ export function Tabs({ tabs }: TabsProps) {
   return (
     <nav className="hidden sm:flex gap-1 bg-surface rounded-[var(--radius-apple)] p-1">
       {tabs.map((tab) => {
-        const isActive = pathname === tab.href;
+        const isActive = tabIsActive(tab, pathname);
         return (
           <Link
             key={tab.href}
@@ -53,7 +59,7 @@ export function MobileTabs({ tabs }: TabsProps) {
     <nav className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-surface-card/90 backdrop-blur-xl border-t border-border-light safe-area-bottom">
       <div className="flex">
         {tabs.map((tab) => {
-          const isActive = pathname === tab.href;
+          const isActive = tabIsActive(tab, pathname);
           return (
             <Link
               key={tab.href}

@@ -32,9 +32,6 @@ export async function PATCH(
   if (typeof body.name === "string" && body.name.trim().length >= 2) {
     data.name = body.name.trim();
   }
-  if (Array.isArray(body.blockTypes)) {
-    data.blockTypes = JSON.stringify(body.blockTypes);
-  }
   if (Array.isArray(body.equipmentItems)) {
     data.equipmentItems = JSON.stringify(body.equipmentItems);
   }

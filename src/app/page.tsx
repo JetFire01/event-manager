@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { Badge } from "@/components/ui/Badge";
-import { BLOCK_TYPES, BlockType } from "@/lib/blocks";
 import { TelegramAuthButton } from "@/components/TelegramAuthButton";
 import { JoinEventModal } from "@/components/JoinEventModal";
 import { PeoplePicker, PickedPerson } from "@/components/PeoplePicker";
@@ -22,7 +21,6 @@ import { EventAccessFields, AccessMode, EVENT_PASSWORD_MIN } from "@/components/
 interface TemplateData {
   id: string;
   name: string;
-  blockTypes: string;
   equipmentItems: string;
   createdBy: string;
 }
@@ -46,27 +44,6 @@ interface EquipmentItemTemplate {
   itemMode: "bring" | "buy";
 }
 
-const TEMPLATE_BLOCK_LABEL_KEYS: Record<BlockType, string> = {
-  date_place: "block.datePlace",
-  food: "block.food",
-  menu: "block.menu",
-  alcohol: "block.alcohol",
-  tent: "block.tent",
-  equipment: "block.equipment",
-  transport: "block.transport",
-  pyrotechnics: "block.pyrotechnics",
-  film: "block.film",
-  day_food: "block.dayFood",
-  activities: "block.activities",
-  afterparty: "block.afterparty",
-  custom: "block.custom",
-};
-
-function blockTypeLabel(type: BlockType, lang: Lang) {
-  const key = TEMPLATE_BLOCK_LABEL_KEYS[type];
-  return key ? t(key as Parameters<typeof t>[0], lang) : type;
-}
-
 interface EventData {
   id: string;
   code: string | null;
@@ -77,7 +54,6 @@ interface EventData {
   startDate: string | null;
   createdAt: string;
   _count: { participants: number };
-  blocks: { type: string }[];
 }
 
 interface UserData {
@@ -177,7 +153,7 @@ export default function HomePage() {
 
   async function enterEvent(eventId: string) {
     await fetch(`/api/events/${eventId}/participants`, { method: "POST" });
-    router.push(`/event/${eventId}/statistics`);
+    router.push(`/event/${eventId}/overview`);
   }
 
   async function confirmDeleteEvent() {
@@ -363,11 +339,6 @@ export default function HomePage() {
                         <Badge variant="accent">
                           {event._count.participants} {t("event.participants", lang)}
                         </Badge>
-                        {event.blocks.map((b, i) => (
-                          <Badge key={i} variant="default">
-                            {BLOCK_TYPES[b.type as BlockType] ? blockTypeLabel(b.type as BlockType, lang) : b.type}
-                          </Badge>
-                        ))}
                       </div>
                     </div>
                     {/* Удалить может только создатель. На тач-экранах нет наведения — кнопка видна всегда. */}
@@ -444,7 +415,7 @@ export default function HomePage() {
         onClose={() => setShowCreate(false)}
         onCreated={(eventId) => {
           setShowCreate(false);
-          router.push(`/event/${eventId}/admin`);
+          router.push(`/event/${eventId}/overview`);
         }}
       />
     </div>
@@ -730,22 +701,6 @@ function CreateEventModal({
   );
 }
 
-const ALL_BLOCK_TYPES: BlockType[] = [
-  "date_place",
-  "food",
-  "menu",
-  "alcohol",
-  "tent",
-  "equipment",
-  "transport",
-  "pyrotechnics",
-  "film",
-  "day_food",
-  "activities",
-  "afterparty",
-  "custom",
-];
-
 // «Мангал» → «мангал» для строк-сводок; аббревиатуры («GPS-трекер») не трогаем.
 function lowerFirst(text: string) {
   if (text.length > 1 && text[1] !== text[1].toLowerCase()) return text;
@@ -823,9 +778,6 @@ function TemplatesTab() {
           <p className="px-1 text-sm text-text-secondary">{t("templates.empty", lang)}</p>
         ) : (
           templates.map((tpl) => {
-            const blockTypes = parseList<BlockType>(tpl.blockTypes).filter(
-              (type) => type in TEMPLATE_BLOCK_LABEL_KEYS
-            );
             const items = parseList<EquipmentItemTemplate>(tpl.equipmentItems);
             return (
               <article
@@ -850,25 +802,6 @@ function TemplatesTab() {
                       {t("templates.delete", lang)}
                     </button>
                   </div>
-                </div>
-                <div className="border-t border-border-light px-5 py-3">
-                  <p className="mb-2 text-[13px] text-text-secondary">
-                    {t("templates.sections", lang)}
-                  </p>
-                  {blockTypes.length === 0 ? (
-                    <p className="text-[13px] text-text-secondary">{t("templates.none", lang)}</p>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {blockTypes.map((type) => (
-                        <span
-                          key={type}
-                          className="px-2.5 py-1 rounded-full bg-surface text-[13px] text-text-primary"
-                        >
-                          {blockTypeLabel(type, lang)}
-                        </span>
-                      ))}
-                    </div>
-                  )}
                 </div>
                 <div className="ml-5 pr-5 py-3 flex items-baseline justify-between gap-4 border-t border-border-light text-[15px]">
                   <span className="shrink-0 text-text-primary">
@@ -1025,18 +958,11 @@ function TemplateEditorModal({
 }) {
   const { lang } = useLang();
   const [name, setName] = useState(template?.name ?? "");
-  const [blockTypes, setBlockTypes] = useState(() => parseList<BlockType>(template?.blockTypes));
   const [items, setItems] = useState(() =>
     parseList<EquipmentItemTemplate>(template?.equipmentItems)
   );
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-
-  function toggleBlockType(type: BlockType) {
-    setBlockTypes((prev) =>
-      prev.includes(type) ? prev.filter((bt) => bt !== type) : [...prev, type]
-    );
-  }
 
   function updateItem(idx: number, patch: Partial<EquipmentItemTemplate>) {
     setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
@@ -1054,7 +980,6 @@ function TemplateEditorModal({
       template ? "PATCH" : "POST",
       {
         name: name.trim(),
-        blockTypes,
         equipmentItems: items
           .filter((it) => it.name.trim() !== "")
           .map((it) => ({ name: it.name.trim(), quantity: it.quantity.trim(), itemMode: it.itemMode })),
@@ -1082,29 +1007,6 @@ function TemplateEditorModal({
         placeholder={t("templates.namePlaceholder", lang)}
         autoFocus={!template}
       />
-
-      <SheetGroup label={t("templates.blocks", lang)}>
-        <div className="flex flex-wrap gap-2 p-3">
-          {ALL_BLOCK_TYPES.map((type) => {
-            const active = blockTypes.includes(type);
-            return (
-              <button
-                key={type}
-                type="button"
-                aria-pressed={active}
-                onClick={() => toggleBlockType(type)}
-                className={`px-3 py-1.5 rounded-full border text-[15px] transition-colors ${
-                  active
-                    ? "bg-accent border-accent text-white"
-                    : "border-border text-text-primary hover:border-accent/50"
-                }`}
-              >
-                {blockTypeLabel(type, lang)}
-              </button>
-            );
-          })}
-        </div>
-      </SheetGroup>
 
       <SheetGroup label={t("templates.defaultItems", lang)}>
         {items.map((item, idx) => (

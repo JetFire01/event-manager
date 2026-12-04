@@ -78,3 +78,12 @@ test("автобус без ограничения мест", async () => {
   const id = await addItem(owner, event, transport, "Автобус", { transportType: "other" });
   for (const user of users) assert.equal((await claim(user, id, "book_seat")).status, 200);
 });
+
+test("туда-обратно: места туда и обратно считаются отдельно", async () => {
+  const id = await addItem(owner, event, transport, "Машина", { transportType: "car", totalSeats: 2, direction: "both" });
+  const [, anna, gosha] = users;
+  assert.equal((await claim(anna, id, "book_seat")).status, 200);
+  assert.equal((await claim(gosha, id, "book_seat")).status, 409);
+  assert.equal((await claim(gosha, id, "book_seat_back")).status, 200);
+  assert.equal((await claim(owner, id, "book_seat_back")).status, 409);
+});

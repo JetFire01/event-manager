@@ -14,7 +14,7 @@ import {
   getEventDayDates,
 } from "@/lib/blocks";
 import { MealCell, groupMenuItems } from "@/components/MenuBlock";
-import { passengerSeats, tentSpots } from "@/lib/seats";
+import { passengerSeats, seatLegs, tentSpots } from "@/lib/seats";
 import { useLang, t, blockTitle } from "@/lib/i18n";
 
 interface BlockData {
@@ -240,7 +240,7 @@ export default function SurveyPage() {
     }
 
     dirtyRef.current.clear();
-    router.push(`/event/${eventId}/statistics`);
+    router.push(`/event/${eventId}/overview`);
   }
 
   async function makeClaim(
@@ -519,8 +519,24 @@ function BlockSurvey({
   }
 
   if (type === "transport") {
-    const cars = block.items.filter((i) => JSON.parse(i.data).transportType === "car");
-    const others = block.items.filter((i) => JSON.parse(i.data).transportType === "other");
+    // Каждая сторона — отдельная строка: на «туда и обратно» записываются в каждую сторону отдельно.
+    const legsOf = (kind: string) =>
+      block.items.flatMap((item) => {
+        const data = JSON.parse(item.data);
+        if (data.transportType !== kind) return [];
+        const legs = seatLegs(data);
+        return legs.map((leg) => ({
+          item,
+          data,
+          leg,
+          key: `${item.id}:${leg.direction}`,
+          label: legs.length > 1 || leg.direction === "back" ? t(`transport.${leg.direction}`, lang) : "",
+          riders: item.claims.filter((c) => c.claimType === leg.claimType),
+          myBooking: item.claims.find((c) => c.claimType === leg.claimType && c.user.id === userId),
+        }));
+      });
+    const cars = legsOf("car");
+    const others = legsOf("other");
     const hasCars = cars.length > 0;
 
     return (
@@ -557,29 +573,23 @@ function BlockSurvey({
         {response.mode === "passenger" && cars.length > 0 && (
           <div className="mt-3">
             <p className="text-sm text-text-secondary mb-2">{t("survey.availableCars", lang)}</p>
-            {cars.map((item) => {
-              const data = JSON.parse(item.data);
-              const bookedSeats = item.claims.filter(
-                (c) => c.claimType === "book_seat"
-              ).length;
-              const available = passengerSeats(data) - bookedSeats;
-              const myBooking = item.claims.find(
-                (c) => c.claimType === "book_seat" && c.user.id === userId
-              );
+            {cars.map(({ item, data, leg, key, label, riders, myBooking }) => {
+              const available = passengerSeats(data) - riders.length;
 
               return (
                 <div
-                  key={item.id}
+                  key={key}
                   className="flex items-center justify-between py-2 border-b border-border-light"
                 >
                   <div>
                     <span className="text-sm font-medium">{item.name}</span>
+                    {label && <span className="text-xs text-text-secondary ml-2">{label}</span>}
                     <span className="text-xs text-text-secondary ml-2">
                       {available > 0 ? `${available} ${t("survey.freeSpots", lang)}` : t("survey.noSpots", lang)}
                     </span>
-                    {data.departureDate && (
+                    {leg.date && (
                       <p className="text-xs text-text-tertiary">
-                        {t("common.departure", lang)}: {formatDateRu(data.departureDate, lang)}
+                        {t("common.departure", lang)}: {formatDateRu(leg.date, lang)}
                       </p>
                     )}
                     {data.fuelCost && (
@@ -587,9 +597,9 @@ function BlockSurvey({
                         {t("common.priceLabel", lang)} – {data.fuelCost} ({t("common.fuelLabel", lang).toLowerCase()})
                       </p>
                     )}
-                    {item.claims.filter(c => c.claimType === "book_seat").length > 0 && (
+                    {riders.length > 0 && (
                       <div className="flex gap-1 mt-1">
-                        {item.claims.filter(c => c.claimType === "book_seat").map((c) => (
+                        {riders.map((c) => (
                           <Badge key={c.id} variant="accent">{c.user.nickname}</Badge>
                         ))}
                       </div>
@@ -600,7 +610,7 @@ function BlockSurvey({
                       {t("survey.cancelSeat", lang)}
                     </Button>
                   ) : available > 0 ? (
-                    <Button size="sm" variant="secondary" onClick={() => onClaim(item.id, "book_seat")}>
+                    <Button size="sm" variant="secondary" onClick={() => onClaim(item.id, leg.claimType)}>
                       {t("survey.sit", lang)}
                     </Button>
                   ) : null}
@@ -613,24 +623,21 @@ function BlockSurvey({
         {response.mode === "self" && others.length > 0 && (
           <div className="mt-3">
             <p className="text-sm text-text-secondary mb-2">{t("survey.otherTransport", lang)}</p>
-            {others.map((item) => {
-              const data = JSON.parse(item.data);
-              const myBooking = item.claims.find(
-                (c) => c.claimType === "book_seat" && c.user.id === userId
-              );
+            {others.map(({ item, data, leg, key, label, riders, myBooking }) => {
               return (
-                <div key={item.id} className="flex items-center justify-between py-2 border-b border-border-light">
+                <div key={key} className="flex items-center justify-between py-2 border-b border-border-light">
                   <div>
                     <span className="text-sm font-medium">{item.name}</span>
+                    {label && <span className="text-xs text-text-secondary ml-2">{label}</span>}
                     {data.cost && (
                       <span className="text-text-secondary text-sm ml-2">{t("common.priceLabel", lang)} – {data.cost}</span>
                     )}
                     {data.notes && (
                       <p className="text-xs text-text-tertiary">{data.notes}</p>
                     )}
-                    {item.claims.filter(c => c.claimType === "book_seat").length > 0 && (
+                    {riders.length > 0 && (
                       <div className="flex gap-1 mt-1">
-                        {item.claims.filter(c => c.claimType === "book_seat").map((c) => (
+                        {riders.map((c) => (
                           <Badge key={c.id} variant="accent">{c.user.nickname}</Badge>
                         ))}
                       </div>
@@ -641,7 +648,7 @@ function BlockSurvey({
                       {t("survey.cancelSeat", lang)}
                     </Button>
                   ) : (
-                    <Button size="sm" variant="secondary" onClick={() => onClaim(item.id, "book_seat")}>
+                    <Button size="sm" variant="secondary" onClick={() => onClaim(item.id, leg.claimType)}>
                       {t("survey.sit", lang)}
                     </Button>
                   )}

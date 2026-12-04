@@ -1,0 +1,327 @@
+"use client";
+
+import { useState } from "react";
+import { useAuth } from "@/hooks/useAuth";
+import { EventParticipant, useEventDetails } from "@/components/event/EventContext";
+import { Card, EditRow, EmptyCard, ErrorText, Group, GroupLabel, SectionHeader } from "@/components/event/Section";
+import { PersonField, TextField, ToggleField, FieldRow } from "@/components/event/Fields";
+import { useItemActions } from "@/components/event/useItemActions";
+import { Segmented } from "@/components/ui/Segmented";
+import { Sheet, SheetGroup } from "@/components/ui/Sheet";
+import { t, useLang } from "@/lib/i18n";
+import { formatAmount } from "@/lib/overview";
+import { byCategory, Gear, gearList } from "@/lib/gear";
+import { eventApi } from "@/lib/event-api";
+import { compact, num, numText, payerId, str, toNumber, withPayer } from "@/lib/items";
+
+type Lang = "ru" | "en";
+
+export default function ItemsPage() {
+  const { lang } = useLang();
+  const { user } = useAuth();
+  const { event } = useEventDetails();
+  const [editing, setEditing] = useState(false);
+  const [scope, setScope] = useState<"mine" | "all">("all");
+  const [sheet, setSheet] = useState<{ gear?: Gear } | null>(null);
+  const actions = useItemActions();
+  const title = t("section.items", lang);
+  if (!event || !user) return <SectionHeader title={title} />;
+
+  const block = event.blocks.find((b) => b.type === "equipment");
+  const all = gearList(event);
+  const categories = [...new Set(all.map((g) => g.category).filter(Boolean))];
+  const categoryLabel = (c: string) => c || t("items.other", lang);
+
+  if (editing) {
+    return (
+      <>
+        <SectionHeader title={title} editing onAdd={block ? () => setSheet({}) : undefined} onDone={() => setEditing(false)} />
+        {!sheet && actions.error && <ErrorText>{actions.error}</ErrorText>}
+        {byCategory(all).map((group) => (
+          <Group key={group.category} label={categoryLabel(group.category)}>
+            {group.items.map((g) => (
+              <EditRow
+                key={g.id}
+                label={g.name}
+                sub={editSummary(g, lang)}
+                onEdit={() => {
+                  actions.setError("");
+                  setSheet({ gear: g });
+                }}
+                onDelete={() => actions.remove(g.blockId, g.id, g.name)}
+              />
+            ))}
+          </Group>
+        ))}
+        {all.length === 0 && <EmptyCard>{t("items.empty", lang)}</EmptyCard>}
+        {sheet && block && (
+          <GearSheet
+            key={sheet.gear?.id ?? "new"}
+            gear={sheet.gear}
+            categories={categories}
+            participants={event.participants}
+            lang={lang}
+            saving={actions.saving}
+            error={actions.error}
+            onClose={() => {
+              setSheet(null);
+              actions.setError("");
+            }}
+            onSave={async (name, data) => {
+              if (await actions.save(sheet.gear?.blockId ?? block.id, sheet.gear?.id, name, data)) setSheet(null);
+            }}
+          />
+        )}
+      </>
+    );
+  }
+
+  const me = user.userId;
+  const shown =
+    scope === "mine"
+      ? all.filter((g) => g.bringers.some((b) => b.userId === me) || g.buyerId === me || (g.forEveryone && !g.buy))
+      : all;
+
+  async function setCount(g: Gear, count: number) {
+    const mine = g.bringers.find((b) => b.userId === me);
+    await actions.run(() =>
+      count <= 0 && mine
+        ? eventApi.unclaim(event!.id, mine.claimId)
+        : eventApi.claim(event!.id, g.id, "bring", { count })
+    );
+  }
+
+  return (
+    <>
+      <SectionHeader
+        title={title}
+        onEdit={() => setEditing(true)}
+        aside={
+          <Segmented
+            size="sm"
+            label={t("items.scope", lang)}
+            value={scope}
+            onChange={setScope}
+            options={[
+              { value: "mine", label: t("items.mine", lang) },
+              { value: "all", label: t("items.all", lang) },
+            ]}
+          />
+        }
+      />
+      {actions.error && <ErrorText>{actions.error}</ErrorText>}
+      {byCategory(shown).map((group) => (
+        <div key={group.category}>
+          <GroupLabel>{categoryLabel(group.category)}</GroupLabel>
+          <Card>
+            <div className="hidden sm:grid grid-cols-[minmax(0,1.6fr)_5.5rem_minmax(0,2fr)_auto] gap-x-4 px-5 pt-3 pb-1 text-[12px] text-text-secondary">
+              <span>{t("items.thing", lang)}</span>
+              <span>{t("items.have", lang)}</span>
+              <span>{t("items.who", lang)}</span>
+              <span />
+            </div>
+            {group.items.map((g) => (
+              <GearRow key={g.id} gear={g} me={me} lang={lang} onCount={(n) => setCount(g, n)} />
+            ))}
+          </Card>
+        </div>
+      ))}
+      {shown.length === 0 && (
+        <EmptyCard>{scope === "mine" ? t("items.emptyMine", lang) : t("items.empty", lang)}</EmptyCard>
+      )}
+    </>
+  );
+}
+
+function whoText(g: Gear, lang: Lang): string {
+  if (g.forEveryone && !g.buy) return t("items.eachOwn", lang);
+  const counts = g.needed > 1 && (g.have < g.needed || g.bringers.some((b) => b.count > 1));
+  const names = g.bringers.map((b) => (counts ? `${b.nickname} — ${b.count}` : b.nickname));
+  if (g.buy && g.buyer) names.push(`${t("items.boughtBy", lang)} ${g.buyer}`);
+  return names.join(", ") || g.notes || "—";
+}
+
+function GearRow({ gear: g, me, lang, onCount }: { gear: Gear; me: string; lang: Lang; onCount: (n: number) => void }) {
+  const mine = g.bringers.find((b) => b.userId === me);
+  const done = g.have >= g.needed;
+  const each = g.forEveryone && !g.buy;
+  let action;
+  if (each) action = null;
+  else if (mine)
+    action = (
+      <span className="inline-flex items-center rounded-full bg-accent-soft text-accent text-[13px] font-semibold">
+        <button type="button" aria-label={t("items.less", lang)} onClick={() => onCount(mine.count - 1)} className="px-2.5 py-1">
+          −
+        </button>
+        <span className="tabular-nums">
+          {t("items.taking", lang)} {mine.count}
+        </span>
+        <button
+          type="button"
+          aria-label={t("items.more", lang)}
+          disabled={done}
+          onClick={() => onCount(mine.count + 1)}
+          className="px-2.5 py-1 disabled:opacity-30"
+        >
+          +
+        </button>
+      </span>
+    );
+  else if (!done)
+    action = (
+      <button
+        type="button"
+        onClick={() => onCount(1)}
+        className="px-3.5 py-1 rounded-full bg-accent-soft text-accent text-[13px] font-semibold"
+      >
+        {t("items.take", lang)}
+      </button>
+    );
+  else action = <span className="text-[13px] font-semibold text-positive">✓ {t("items.got", lang)}</span>;
+
+  return (
+    <div className="ml-5 pr-5 py-2.5 border-t border-border-light [&:nth-child(2)]:border-t-0 grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1.6fr)_5.5rem_minmax(0,2fr)_auto] gap-x-4 items-center">
+      <span className="text-[15px] text-text-primary break-words">
+        {g.name}
+        {g.buy && <span className="ml-1.5 text-[12px] text-text-secondary">· {t("items.toBuy", lang)}</span>}
+      </span>
+      <span
+        className={`hidden sm:block text-[15px] tabular-nums ${!each && !done ? "text-notice" : "text-text-secondary"}`}
+      >
+        {each ? "—" : `${g.have} ${t("items.of", lang)} ${g.needed}`}
+      </span>
+      <span className="hidden sm:block text-[15px] text-text-secondary truncate" title={whoText(g, lang)}>
+        {whoText(g, lang)}
+      </span>
+      <span className="row-span-2 sm:row-span-1 justify-self-end">{action}</span>
+      <span className="sm:hidden text-[13px] text-text-secondary break-words">
+        {!each && (
+          <span className={done ? "" : "text-notice"}>{`${g.have} ${t("items.of", lang)} ${g.needed} · `}</span>
+        )}
+        {whoText(g, lang)}
+      </span>
+    </div>
+  );
+}
+
+function editSummary(g: Gear, lang: Lang): string {
+  const parts = [`${t("items.need", lang)} ${str(g.data.quantity) || g.needed}`];
+  if (g.buy) {
+    const cost = num(g.data.cost);
+    parts.push(
+      [t("items.toBuy", lang), cost ? formatAmount(cost) : "", g.buyer ? `${t("items.boughtBy", lang)} ${g.buyer}` : ""]
+        .filter(Boolean)
+        .join(", ")
+    );
+  } else {
+    parts.push(g.forEveryone ? t("items.eachOwn", lang) : t("items.own", lang));
+  }
+  if (g.notes) parts.push(g.notes);
+  return parts.join(" · ");
+}
+
+function GearSheet({
+  gear,
+  categories,
+  participants,
+  lang,
+  saving,
+  error,
+  onClose,
+  onSave,
+}: {
+  gear?: Gear;
+  categories: string[];
+  participants: EventParticipant[];
+  lang: Lang;
+  saving: boolean;
+  error: string;
+  onClose: () => void;
+  onSave: (name: string, data: Record<string, unknown>) => void;
+}) {
+  const initial = gear?.data ?? {};
+  const [buy, setBuy] = useState(gear ? gear.buy : false);
+  const [name, setName] = useState(gear?.name ?? "");
+  const [quantity, setQuantity] = useState(str(initial.quantity) || numText(initial.quantity));
+  const [category, setCategory] = useState(str(initial.category));
+  const [forEveryone, setForEveryone] = useState(initial.forEveryone === true);
+  const [cost, setCost] = useState(numText(initial.cost));
+  const [buyer, setBuyer] = useState(payerId(participants, initial.buyerUserId, initial.buyerName));
+  const [notes, setNotes] = useState(str(initial.notes));
+  const [localError, setLocalError] = useState("");
+
+  function save() {
+    if (!name.trim()) {
+      setLocalError(t("section.nameRequired", lang));
+      return;
+    }
+    let data: Record<string, unknown> = {
+      ...initial,
+      itemMode: buy ? "buy" : "bring",
+      quantity: quantity.trim(),
+      category: category.trim(),
+      forEveryone,
+      notes: notes.trim(),
+    };
+    delete data.cost;
+    if (buy) {
+      data = withPayer({ ...data, cost: toNumber(cost) }, participants, buyer, "buyerUserId", "buyerName", initial);
+    } else {
+      delete data.buyerUserId;
+      delete data.buyerName;
+    }
+    onSave(name.trim(), compact(data));
+  }
+
+  return (
+    <Sheet
+      title={gear ? name || gear.name : t("items.new", lang)}
+      cancelLabel={t("section.cancel", lang)}
+      saveLabel={gear ? t("section.save", lang) : t("section.add", lang)}
+      onClose={onClose}
+      onSave={save}
+      saving={saving}
+      error={localError || error}
+    >
+      <SheetGroup>
+        <FieldRow label={t("transport.type", lang)}>
+          <Segmented
+            size="sm"
+            label={t("transport.type", lang)}
+            value={buy ? "buy" : "bring"}
+            onChange={(v) => setBuy(v === "buy")}
+            options={[
+              { value: "bring", label: t("items.bringOwn", lang) },
+              { value: "buy", label: t("items.buy", lang) },
+            ]}
+          />
+        </FieldRow>
+        <TextField label={t("transport.name", lang)} value={name} onChange={setName} placeholder={t("items.namePlaceholder", lang)} autoFocus={!gear} />
+        <TextField label={t("items.quantity", lang)} value={quantity} onChange={setQuantity} placeholder="1" />
+        <TextField
+          label={t("items.category", lang)}
+          value={category}
+          onChange={setCategory}
+          placeholder={t("items.categoryPlaceholder", lang)}
+          suggestions={categories}
+        />
+        <ToggleField label={t("admin.forEveryone", lang)} checked={forEveryone} onChange={setForEveryone} />
+      </SheetGroup>
+      {buy && (
+        <SheetGroup>
+          <TextField label={t("items.price", lang)} type="number" value={cost} onChange={setCost} placeholder="0" />
+          <PersonField
+            label={t("items.whoBought", lang)}
+            value={buyer}
+            onChange={setBuyer}
+            participants={participants}
+            emptyLabel={t("section.nobody", lang).toLowerCase()}
+          />
+        </SheetGroup>
+      )}
+      <SheetGroup>
+        <TextField label={t("transport.notes", lang)} value={notes} onChange={setNotes} placeholder={t("items.notesHint", lang)} />
+      </SheetGroup>
+    </Sheet>
+  );
+}

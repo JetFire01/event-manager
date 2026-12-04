@@ -271,7 +271,21 @@ export async function createEvent(client, data = {}) {
   return { ...res.json, url: `/api/events/${res.json.id}` };
 }
 
+// Разделы, которые создаются вместе с тусовкой, не дублируем: берём готовый блок
+// и задаём ему config. Остальные типы (алкоголь, старые блоки) создаём.
 export async function addBlock(client, event, type, config = {}) {
+  const { blocks } = (await client.get(event.url)).json;
+  const existing = blocks?.find((b) => b.type === type);
+  if (existing) {
+    if (Object.keys(config).length > 0) {
+      const res = await client.patch(`${event.url}/blocks/${existing.id}/items`, {
+        updateBlock: true,
+        config,
+      });
+      assert.equal(res.status, 200, res.text);
+    }
+    return existing.id;
+  }
   const res = await client.post(`${event.url}/blocks`, { type, title: type, config });
   assert.equal(res.status, 201, res.text);
   return res.json.id;

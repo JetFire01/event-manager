@@ -1,0 +1,319 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { useEventDetails } from "@/components/event/EventContext";
+import { Card, EmptyCard, ErrorText, Group, GroupLabel, Row, SectionHeader } from "@/components/event/Section";
+import { plural, t, useLang } from "@/lib/i18n";
+import { formatDateRange } from "@/lib/overview";
+import { addDays, buildPresence, Presence, PresenceDay } from "@/lib/presence";
+import { eventApi, parseJson } from "@/lib/event-api";
+
+type Lang = "ru" | "en";
+
+const locale = (lang: Lang) => (lang === "ru" ? "ru-RU" : "en-GB");
+const utc = (date: string) => new Date(`${date}T00:00:00Z`);
+
+function weekdayDate(date: string, lang: Lang) {
+  const text = new Intl.DateTimeFormat(locale(lang), {
+    weekday: "short",
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+  }).format(utc(date));
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+export default function DatesPage() {
+  const { lang } = useLang();
+  const { event, refresh } = useEventDetails();
+  const [editing, setEditing] = useState(false);
+  const presence = useMemo(() => (event ? buildPresence(event) : null), [event]);
+  const title = t("section.dates", lang);
+  if (!event) return <SectionHeader title={title} />;
+
+  const block = event.blocks.find((b) => b.type === "date_place");
+
+  if (editing && block) {
+    return (
+      <DatesEditor
+        key={block.config}
+        eventId={event.id}
+        blockId={block.id}
+        config={parseJson(block.config)}
+        title={title}
+        onDone={async () => {
+          await refresh();
+          setEditing(false);
+        }}
+      />
+    );
+  }
+
+  const aside = presence ? (
+    <span className="text-[13px] text-text-secondary">
+      {formatDateRange(presence.start, presence.end, lang)} ·{" "}
+      {plural(presence.days.length, lang, ["день", "дня", "дней"], ["day", "days"])}
+    </span>
+  ) : null;
+
+  return (
+    <>
+      <SectionHeader title={title} aside={aside} onEdit={block ? () => setEditing(true) : undefined} />
+      {presence ? <DatesView presence={presence} lang={lang} place={String(parseJson(block?.config).place || "")} /> : (
+        <EmptyCard>{t("dates.empty", lang)}</EmptyCard>
+      )}
+    </>
+  );
+}
+
+function DatesView({ presence, lang, place }: { presence: Presence; lang: Lang; place: string }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const initial = today >= presence.start && today <= presence.end ? today : presence.start;
+  const [selected, setSelected] = useState(initial);
+  const byDate = new Map(presence.days.map((d) => [d.date, d]));
+  const day = byDate.get(selected) ?? presence.days[0];
+
+  const max = presence.days.reduce((a, b) => (b.present.length > a.present.length ? b : a));
+  const min = presence.days.reduce((a, b) => (b.present.length < a.present.length ? b : a));
+  const people = (n: number) => plural(n, lang, ["чел.", "чел.", "чел."], ["person", "people"]);
+  const short = (date: string) =>
+    new Intl.DateTimeFormat(locale(lang), { weekday: "short", day: "numeric", month: "long", timeZone: "UTC" }).format(
+      utc(date)
+    );
+
+  return (
+    <>
+      <Card className="px-5 py-5">
+        <div className="flex flex-wrap justify-center gap-x-10 gap-y-6">
+          {months(presence.start, presence.end).map((m) => (
+            <Month
+              key={m}
+              month={m}
+              lang={lang}
+              presence={presence}
+              byDate={byDate}
+              selected={day.date}
+              onSelect={setSelected}
+            />
+          ))}
+        </div>
+      </Card>
+
+      <GroupLabel>{t("dates.selected", lang)}</GroupLabel>
+      <Card>
+        <div className="px-5 pt-4 pb-3">
+          <div className="text-xl font-bold tracking-[-0.01em] text-text-primary">{weekdayDate(day.date, lang)}</div>
+          <div className="text-[15px] text-text-secondary">
+            <span className="font-semibold text-text-primary">{day.present.length}</span>{" "}
+            {t("dates.presentOf", lang).replace("{n}", String(presence.going))}
+            {presence.going > 0 && ` · ${Math.round((day.present.length / presence.going) * 100)}%`}
+          </div>
+        </div>
+        <div className="border-t border-border-light" />
+        <Row
+          label={
+            <>
+              {t("dates.arriving", lang)} <span className="font-semibold text-positive">+{day.arriving.length}</span>
+            </>
+          }
+        >
+          {day.arriving.join(", ") || t("dates.nobody", lang)}
+        </Row>
+        <Row
+          label={
+            <>
+              {t("dates.leaving", lang)} <span className="font-semibold text-negative">−{day.leaving.length}</span>
+            </>
+          }
+        >
+          {day.leaving.join(", ") || t("dates.nobody", lang)}
+        </Row>
+      </Card>
+
+      <Group label={t("dates.whole", lang)}>
+        <Row label={t("dates.most", lang)}>{`${max.present.length} · ${short(max.date)}`}</Row>
+        <Row label={t("dates.least", lang)}>{`${min.present.length} · ${short(min.date)}`}</Row>
+        <Row label={t("dates.allDays", lang)}>{people(presence.allDays)}</Row>
+        {place && <Row label={t("dates.place", lang)}>{place}</Row>}
+      </Group>
+    </>
+  );
+}
+
+// Месяцы (YYYY-MM), которые задевает поездка.
+function months(start: string, end: string): string[] {
+  const list: string[] = [];
+  for (let m = start.slice(0, 7); m <= end.slice(0, 7) && list.length < 13; ) {
+    list.push(m);
+    const d = utc(`${m}-01`);
+    d.setUTCMonth(d.getUTCMonth() + 1);
+    m = d.toISOString().slice(0, 7);
+  }
+  return list;
+}
+
+// Шесть оттенков синего по доле людей на месте.
+const SHADES = [
+  "bg-accent/15 text-text-primary",
+  "bg-accent/30 text-text-primary",
+  "bg-accent/45 text-text-primary",
+  "bg-accent/65 text-white",
+  "bg-accent/80 text-white",
+  "bg-accent text-white",
+];
+
+function Month({
+  month,
+  lang,
+  presence,
+  byDate,
+  selected,
+  onSelect,
+}: {
+  month: string;
+  lang: Lang;
+  presence: Presence;
+  byDate: Map<string, PresenceDay>;
+  selected: string;
+  onSelect: (date: string) => void;
+}) {
+  const first = `${month}-01`;
+  const title = new Intl.DateTimeFormat(locale(lang), { month: "long", year: "numeric", timeZone: "UTC" })
+    .format(utc(first))
+    .replace(" г.", "");
+  const offset = (utc(first).getUTCDay() + 6) % 7; // понедельник — первый
+  const dates: string[] = [];
+  for (let d = first; d.startsWith(month); d = addDays(d, 1)) dates.push(d);
+  const weekdays = Array.from({ length: 7 }, (_, i) =>
+    new Intl.DateTimeFormat(locale(lang), { weekday: "short", timeZone: "UTC" }).format(utc(addDays("2024-01-01", i)))
+  );
+
+  return (
+    <div>
+      <div className="mb-2 text-[17px] font-semibold text-text-primary">
+        {title.charAt(0).toUpperCase() + title.slice(1)}
+      </div>
+      <div className="grid grid-cols-[repeat(7,40px)] gap-1.5">
+        {weekdays.map((w) => (
+          <span key={w} className="text-center text-[11px] uppercase text-text-secondary">
+            {w}
+          </span>
+        ))}
+        {Array.from({ length: offset }, (_, i) => (
+          <span key={`e${i}`} />
+        ))}
+        {dates.map((date) => {
+          const info = byDate.get(date);
+          const n = Number(date.slice(8));
+          if (!info) {
+            return (
+              <span
+                key={date}
+                className="h-10 flex items-center justify-center rounded-lg bg-surface text-[13px] text-text-tertiary/60"
+              >
+                {n}
+              </span>
+            );
+          }
+          const share = presence.going ? info.present.length / presence.going : 0;
+          const shade = SHADES[Math.min(5, Math.floor(share * 6))];
+          return (
+            <button
+              key={date}
+              type="button"
+              aria-pressed={date === selected}
+              aria-label={`${n}: ${info.present.length}`}
+              onClick={() => onSelect(date)}
+              className={`h-10 rounded-lg text-[13px] font-semibold tabular-nums ${shade} ${
+                date === selected ? "ring-2 ring-accent ring-offset-2 ring-offset-surface-card" : ""
+              }`}
+            >
+              {n}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+const field =
+  "h-8 px-2.5 rounded-lg bg-surface text-[15px] text-text-primary outline-none focus:ring-2 focus:ring-accent/50";
+
+function DatesEditor({
+  eventId,
+  blockId,
+  config,
+  title,
+  onDone,
+}: {
+  eventId: string;
+  blockId: string;
+  config: Record<string, unknown>;
+  title: string;
+  onDone: () => Promise<void>;
+}) {
+  const { lang } = useLang();
+  const s = (k: string) => (typeof config[k] === "string" ? (config[k] as string) : "");
+  const [form, setForm] = useState({
+    startDate: s("startDate"),
+    startTime: s("startTime"),
+    endDate: s("endDate"),
+    endTime: s("endTime"),
+    place: s("place"),
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setForm({ ...form, [k]: e.target.value });
+
+  async function done() {
+    if (saving) return;
+    if (form.startDate && form.endDate && form.endDate < form.startDate) {
+      setError(t("dates.endBeforeStart", lang));
+      return;
+    }
+    const changed = (Object.keys(form) as (keyof typeof form)[]).some((k) => form[k] !== s(k));
+    setSaving(true);
+    if (changed) {
+      const res = await eventApi.updateConfig(eventId, blockId, { ...config, ...form });
+      if (!res.ok) {
+        setSaving(false);
+        setError(res.error || t("section.error", lang));
+        return;
+      }
+    }
+    await onDone();
+  }
+
+  return (
+    <>
+      <SectionHeader title={title} editing onDone={done} />
+      {error && <ErrorText>{error}</ErrorText>}
+      <Group label={t("blockTitle.date_place", lang)}>
+        <Row label={t("dates.start", lang)}>
+          <span className="flex justify-end gap-2">
+            <input type="date" aria-label={t("dates.start", lang)} value={form.startDate} onChange={set("startDate")} className={field} />
+            <input type="time" aria-label={t("datePlace.startTime", lang)} value={form.startTime} onChange={set("startTime")} className={field} />
+          </span>
+        </Row>
+        <Row label={t("dates.end", lang)}>
+          <span className="flex justify-end gap-2">
+            <input type="date" aria-label={t("dates.end", lang)} value={form.endDate} onChange={set("endDate")} className={field} />
+            <input type="time" aria-label={t("datePlace.endTime", lang)} value={form.endTime} onChange={set("endTime")} className={field} />
+          </span>
+        </Row>
+        <Row label={t("dates.place", lang)}>
+          <input
+            aria-label={t("dates.place", lang)}
+            value={form.place}
+            onChange={set("place")}
+            placeholder={t("dates.placeHint", lang)}
+            className="w-full min-w-[12rem] bg-transparent text-right text-[15px] text-text-primary placeholder:text-text-tertiary outline-none"
+          />
+        </Row>
+      </Group>
+      <p className="mx-5 -mt-1 text-[13px] text-text-secondary">{t("dates.timeHint", lang)}</p>
+    </>
+  );
+}

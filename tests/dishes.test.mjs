@@ -122,7 +122,6 @@ describe("шаблоны событий без норм", () => {
   test("нормы в шаблоне больше не хранятся и не попадают в новую тусовку", async () => {
     const created = await owner.post("/api/event-templates", {
       name: "Шашлыки",
-      blockTypes: ["food", "equipment"],
       foodNorms: [{ name: "Шашлык", items: [{ product: "Мясо", quantity: "300", unit: "г" }] }],
       equipmentItems: [{ name: "Мангал", quantity: "1 шт", itemMode: "bring" }],
     });

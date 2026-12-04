@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
-import { BLOCK_TYPES, BlockType } from "@/lib/blocks";
+import { BLOCK_TYPES, EVENT_SECTION_BLOCKS } from "@/lib/blocks";
 import { generateUniqueCode, hashPassword, validatePassword } from "@/lib/event-access";
 import { addPeopleToEvent, normalizeUsername } from "@/lib/invites";
 
@@ -18,7 +18,6 @@ export async function GET() {
     orderBy: { createdAt: "desc" },
     include: {
       _count: { select: { participants: true } },
-      blocks: { select: { type: true } },
     },
   });
 
@@ -113,43 +112,38 @@ export async function POST(request: NextRequest) {
       },
     });
 
+    let equipmentItems: Array<{ name: string; quantity?: string; itemMode?: string }> = [];
     if (template) {
-      let blockTypes: string[] = [];
-      let equipmentItems: Array<{ name: string; quantity?: string; itemMode?: string }> = [];
-      try { blockTypes = JSON.parse(template.blockTypes); } catch {}
       try { equipmentItems = JSON.parse(template.equipmentItems); } catch {}
+    }
 
-      let order = 0;
-      for (const type of blockTypes) {
-        const config = BLOCK_TYPES[type as BlockType];
-        if (!config) continue;
-        const block = await tx.block.create({
-          data: {
-            eventId: created.id,
-            type,
-            title: config.defaultTitle,
-            config: "{}",
-            sortOrder: order++,
-          },
-        });
+    for (const [order, type] of EVENT_SECTION_BLOCKS.entries()) {
+      const block = await tx.block.create({
+        data: {
+          eventId: created.id,
+          type,
+          title: BLOCK_TYPES[type].defaultTitle,
+          config: "{}",
+          sortOrder: order,
+        },
+      });
 
-        if (type === "equipment" && Array.isArray(equipmentItems) && equipmentItems.length > 0) {
-          const items = equipmentItems
-            .filter((item) => item && typeof item.name === "string" && item.name.trim())
-            .map((item) => {
-              const data: Record<string, unknown> = {
-                itemMode: item.itemMode === "buy" ? "buy" : "bring",
-              };
-              if (item.quantity) data.quantity = item.quantity;
-              return {
-                blockId: block.id,
-                name: item.name.trim(),
-                data: JSON.stringify(data),
-              };
-            });
-          if (items.length > 0) {
-            await tx.blockItem.createMany({ data: items });
-          }
+      if (type === "equipment" && Array.isArray(equipmentItems) && equipmentItems.length > 0) {
+        const items = equipmentItems
+          .filter((item) => item && typeof item.name === "string" && item.name.trim())
+          .map((item) => {
+            const data: Record<string, unknown> = {
+              itemMode: item.itemMode === "buy" ? "buy" : "bring",
+            };
+            if (item.quantity) data.quantity = item.quantity;
+            return {
+              blockId: block.id,
+              name: item.name.trim(),
+              data: JSON.stringify(data),
+            };
+          });
+        if (items.length > 0) {
+          await tx.blockItem.createMany({ data: items });
         }
       }
     }

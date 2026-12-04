@@ -35,16 +35,22 @@ export default function EventLayout({
     };
   }, [eventId, isLoading, user?.userId]);
 
+  const width = "max-w-3xl";
+  const surveyHref = `/event/${eventId}/survey`;
   const tabs = [
-    { label: t("tab.statistics", lang), href: `/event/${eventId}/statistics` },
-    { label: t("tab.admin", lang), href: `/event/${eventId}/admin` },
-    { label: t("tab.survey", lang), href: `/event/${eventId}/survey` },
+    {
+      label: t("tab.event", lang),
+      href: `/event/${eventId}/overview`,
+      // Все разделы — внутри «События».
+      isActive: (pathname: string) => pathname !== surveyHref,
+    },
+    { label: t("tab.survey", lang), href: surveyHref },
   ];
 
   return (
     <div className="flex-1 flex flex-col pb-16 sm:pb-0">
       <header className="sticky top-0 z-30 bg-surface/80 backdrop-blur-xl border-b border-border-light">
-        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center gap-4">
+        <div className={`${width} mx-auto px-4 py-3 flex items-center gap-4`}>
           <Link
             href="/"
             className="text-accent hover:text-accent-hover transition-colors text-sm"
@@ -64,7 +70,7 @@ export default function EventLayout({
         </div>
       </header>
       <MobileTabs tabs={tabs} />
-      <main className="flex-1 max-w-5xl mx-auto w-full px-4 py-6">
+      <main className={`flex-1 ${width} mx-auto w-full px-4 py-6`}>
         {allowed === false ? (
           <div className="text-center py-20">
             <p className="text-5xl mb-4">🔒</p>

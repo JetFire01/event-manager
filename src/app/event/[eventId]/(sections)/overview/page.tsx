@@ -1,0 +1,228 @@
+"use client";
+
+import Link from "next/link";
+import { useAuth } from "@/hooks/useAuth";
+import { useEventDetails } from "@/components/event/EventContext";
+import { OverviewAccess } from "@/components/event/OverviewAccess";
+import { Group, Row, SectionHeader } from "@/components/event/Section";
+import { blockTitle, plural, t, useLang } from "@/lib/i18n";
+import { sectionHref } from "@/lib/event-sections";
+import { buildOverview, formatAmount, formatDateRange, OverviewData } from "@/lib/overview";
+
+type Lang = "ru" | "en";
+
+export default function OverviewPage() {
+  const { lang } = useLang();
+  const { user } = useAuth();
+  const { event, refresh } = useEventDetails();
+  if (!event || !user) return <SectionTitle lang={lang} />;
+
+  const data = buildOverview(event, user.userId);
+  const href = (slug: Parameters<typeof sectionHref>[1]) => sectionHref(event.id, slug);
+
+  return (
+    <>
+      <SectionTitle lang={lang} />
+      <section className="bg-surface-card rounded-2xl shadow-apple p-5">
+        <OverviewAccess
+          eventId={event.id}
+          code={event.code}
+          hasPassword={event.hasPassword}
+          canEdit={user.userId === event.createdBy}
+          onChanged={refresh}
+        />
+        {data && (
+          <>
+            <div className="my-[18px] border-t border-border-light" />
+            <AboutMe data={data} lang={lang} nickname={user.nickname} username={user.telegramUsername ?? undefined} />
+            <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <Tile href={href("transport")} label={t("overview.tile.transport", lang)}>
+                {data.ride?.name || (data.selfTravel ? t("overview.selfTravel", lang) : "—")}
+              </Tile>
+              <Tile href={href("lodging")} label={t("overview.tile.lodging", lang)}>
+                {data.tent?.name || "—"}
+              </Tile>
+              <Tile href={href("items")} label={t("overview.tile.items", lang)}>
+                {data.bring.length
+                  ? plural(data.bring.length, lang, ["вещь", "вещи", "вещей"], ["item", "items"])
+                  : "—"}
+              </Tile>
+              <Tile href={href("money")} label={t("overview.tile.balance", lang)} tone={tone(data.money?.balance)}>
+                {data.money ? formatAmount(data.money.balance) : "—"}
+              </Tile>
+            </div>
+          </>
+        )}
+      </section>
+      {data && <MyGroups data={data} lang={lang} />}
+    </>
+  );
+}
+
+function SectionTitle({ lang }: { lang: Lang }) {
+  return <SectionHeader title={t("section.overview", lang)} />;
+}
+
+function AboutMe({
+  data,
+  lang,
+  nickname,
+  username,
+}: {
+  data: OverviewData;
+  lang: Lang;
+  nickname: string;
+  username?: string;
+}) {
+  const range = data.dates ? formatDateRange(data.dates.start, data.dates.end, lang) : "";
+  const headline =
+    data.attending === "yes"
+      ? [t("overview.youGo", lang), range].filter(Boolean).join(" ")
+      : data.attending === "no"
+        ? t("overview.youDontGo", lang)
+        : t("overview.waitingAnswer", lang);
+  const badge = {
+    yes: "bg-positive-soft text-positive",
+    no: "bg-surface text-text-secondary",
+    unknown: "bg-notice-soft text-notice",
+  }[data.attending];
+
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <div className="min-w-0">
+        <div className="text-[13px] text-text-secondary truncate">
+          {username ? `${nickname} · @${username}` : nickname}
+        </div>
+        <div className="mt-0.5 text-xl font-bold tracking-[-0.01em] text-text-primary">{headline}</div>
+      </div>
+      <span className={`flex-none px-2.5 py-[3px] rounded-full text-[13px] font-semibold ${badge}`}>
+        {t(`overview.attending.${data.attending}`, lang)}
+      </span>
+    </div>
+  );
+}
+
+function Tile({
+  href,
+  label,
+  tone = "",
+  children,
+}: {
+  href: string;
+  label: string;
+  tone?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Link href={href} className="min-w-0 bg-surface rounded-[var(--radius-apple)] p-3">
+      <div className="text-xs text-text-secondary">{label}</div>
+      <div className={`mt-0.5 text-[15px] font-semibold truncate ${tone || "text-text-primary"}`}>
+        {children}
+      </div>
+    </Link>
+  );
+}
+
+const tone = (amount: number | undefined) =>
+  !amount ? "" : amount < 0 ? "text-negative" : "text-positive";
+
+const seats = (s: { taken: number; total: number }, lang: Lang) =>
+  `${s.taken} ${lang === "ru" ? "из" : "of"} ${plural(s.total, lang, ["места", "мест", "мест"], ["seat", "seats"])}`;
+
+const joined = (...parts: string[]) => parts.filter(Boolean).join(" · ");
+
+function MyGroups({ data, lang }: { data: OverviewData; lang: Lang }) {
+  const date = (d: string) => (d ? formatDateRange(d, d, lang) : "");
+  const { ride, tent, money } = data;
+
+  return (
+    <>
+      {(ride || data.selfTravel) && (
+        <Group label={t("overview.road", lang)}>
+          {ride ? (
+            <>
+              <Row label={t(ride.driving ? "overview.driving" : "overview.ride", lang)}>
+                {joined(ride.name, date(ride.departureDate))}
+              </Row>
+              {(ride.companions.length > 0 || ride.seats) && (
+                <Row label={t("overview.rideWith", lang)}>
+                  {joined(
+                    ride.companions.join(", ") || t("overview.alone", lang),
+                    ride.seats ? seats(ride.seats, lang) : ""
+                  )}
+                </Row>
+              )}
+            </>
+          ) : (
+            <Row label={t("overview.tile.transport", lang)}>{t("overview.selfTravel", lang)}</Row>
+          )}
+        </Group>
+      )}
+
+      {tent && (
+        <Group label={t("section.lodging", lang)}>
+          <Row label={tent.name}>{seats(tent.spots, lang)}</Row>
+          {tent.neighbours.length > 0 && (
+            <Row label={t("overview.tentmates", lang)}>{tent.neighbours.join(", ")}</Row>
+          )}
+        </Group>
+      )}
+
+      {data.bring.length > 0 && (
+        <Group label={t("overview.bring", lang)}>
+          {data.bring.map((item, i) => (
+            <Row key={i} label={item.name}>
+              {item.quantity}
+            </Row>
+          ))}
+        </Group>
+      )}
+
+      {data.buy.length > 0 && (
+        <Group label={t("overview.buy", lang)}>
+          {data.buy.map((item, i) => (
+            <Row
+              key={i}
+              label={joined(item.name, item.quantity)}
+              sub={joined(blockTitle(item.blockType, item.blockTitle, lang), item.fuel ? t("overview.fuel", lang) : "")}
+            >
+              {item.cost ? formatAmount(item.cost) : ""}
+            </Row>
+          ))}
+        </Group>
+      )}
+
+      {(data.activities.length > 0 || data.otherActivities > 0) && (
+        <Group label={t("overview.activities", lang)}>
+          {data.activities.map((a, i) => (
+            <Row key={i} label={a.name} sub={blockTitle(a.blockType, a.blockTitle, lang)}>
+              {a.costPerPerson ? formatAmount(a.costPerPerson) : ""}
+            </Row>
+          ))}
+          {data.otherActivities > 0 && (
+            <Row label={t("overview.moreActivities", lang).replace("{n}", String(data.otherActivities))}>
+              {t("overview.withoutYou", lang)}
+            </Row>
+          )}
+        </Group>
+      )}
+
+      {money && (money.iOwe.length > 0 || money.owedToMe.length > 0 || money.paid > 0 || money.share > 0) && (
+        <Group label={t("overview.money", lang)}>
+          {money.iOwe.map((d, i) => (
+            <Row key={`to-${i}`} label={t("overview.youTo", lang).replace("{name}", d.to)} tone="text-negative">
+              {formatAmount(d.amount)}
+            </Row>
+          ))}
+          {money.owedToMe.map((d, i) => (
+            <Row key={`from-${i}`} label={t("overview.toYou", lang).replace("{name}", d.from)} tone="text-positive">
+              {formatAmount(d.amount)}
+            </Row>
+          ))}
+          {money.paid > 0 && <Row label={t("overview.paid", lang)}>{formatAmount(money.paid)}</Row>}
+          {money.share > 0 && <Row label={t("overview.share", lang)}>{formatAmount(money.share)}</Row>}
+        </Group>
+      )}
+    </>
+  );
+}

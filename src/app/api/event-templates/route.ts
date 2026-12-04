@@ -16,7 +16,7 @@ export async function POST(request: NextRequest) {
   }
 
   const body = await request.json();
-  const { name, blockTypes, equipmentItems } = body;
+  const { name, equipmentItems } = body;
 
   if (!name || typeof name !== "string" || name.trim().length < 2) {
     return NextResponse.json(
@@ -28,7 +28,6 @@ export async function POST(request: NextRequest) {
   const template = await prisma.eventTemplate.create({
     data: {
       name: name.trim(),
-      blockTypes: JSON.stringify(Array.isArray(blockTypes) ? blockTypes : []),
       equipmentItems: JSON.stringify(
         Array.isArray(equipmentItems) ? equipmentItems : []
       ),
