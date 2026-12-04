@@ -189,17 +189,19 @@ describe("язык и тема", () => {
 
 describe("шаблоны", () => {
   const modal = ".fixed.inset-0";
-  const save = (s) => s.page.$eval(`${modal} form`, (form) => form.requestSubmit());
+  const save = (s) => s.press("Сохранить");
+  const closed = (s) => waitFor("закрытие окна", async () => !(await s.page.$(modal)));
+  // n-е поле с подсказкой (с 1), когда в окне их несколько.
+  const nth = (placeholder, n) => `::-p-xpath((//input[@placeholder="${placeholder}"])[${n}])`;
 
   test("редактор показывает данные своего шаблона", async () => {
     for (const body of [
       {
         name: "Шашлыки",
         blockTypes: ["food", "tent"],
-        foodNorms: [{ name: "Мангал", items: [{ product: "Мясо", quantity: "300", unit: "г" }] }],
-        equipmentItems: [{ name: "Котёл", quantity: "1", itemMode: "bring" }],
+        equipmentItems: [{ name: "Котёл", quantity: "1 шт", itemMode: "buy" }],
       },
-      { name: "Сплав", blockTypes: ["menu"], foodNorms: [], equipmentItems: [] },
+      { name: "Сплав", blockTypes: ["menu"], equipmentItems: [] },
     ]) {
       assert.equal((await owner.post("/api/event-templates", body)).status, 201);
     }
@@ -208,34 +210,52 @@ describe("шаблоны", () => {
       const fields = () => s.values(`${modal} input`);
       const close = async () => {
         await s.press("Отмена");
-        await waitFor("закрытие окна", async () => !(await s.page.$(modal)));
+        await closed(s);
       };
       await s.open();
-      await s.press("Настройки");
+      await s.press("Шаблоны");
+      // Карточка: разделы и сводка вещей.
+      await s.waitForText("Палатки", "котёл", "нет");
+      assert.ok(!(await s.sees("Базовый расход")));
+
       await s.press("Изменить", "Шашлыки");
       await s.page.waitForSelector(modal);
-      for (const value of ["Шашлыки", "Мангал", "Мясо", "300", "г", "Котёл"]) {
+      await s.waitForText("Изменить шаблон");
+      for (const value of ["Шашлыки", "Котёл", "1 шт"]) {
         assert.ok((await fields()).includes(value), `нет «${value}»`);
       }
+      assert.ok(await s.isChosen("Еда"));
+      assert.ok(!(await s.isChosen("Меню")));
+      assert.ok(!(await s.sees("Базовый расход продуктов")));
 
       // Брошенный черновик не попадает ни в другой шаблон, ни обратно в этот.
       await s.fill(s.hinted("Например: Шашлыки"), "Черновик");
       await close();
       await s.press("Изменить", "Сплав");
       assert.equal(await s.value(s.hinted("Например: Шашлыки")), "Сплав");
-      assert.ok(!(await fields()).includes("Мясо"));
+      assert.ok(!(await fields()).includes("Котёл"));
       await close();
       await s.press("Изменить", "Шашлыки");
       assert.equal(await s.value(s.hinted("Например: Шашлыки")), "Шашлыки");
 
       await s.fill(s.hinted("Например: Шашлыки"), "Шашлыки у реки");
+      await s.press("Палатки");
+      await s.press("Меню");
+      await s.press("Взять своё");
       await save(s);
+      await closed(s);
       await s.waitForText("Шашлыки у реки");
-      await s.press("+ Добавить шаблон тусовки");
+
+      await s.press("Добавить");
+      await s.waitForText("Новый шаблон события");
       assert.equal(await s.value(s.hinted("Например: Шашлыки")), "");
       await s.fill(s.hinted("Например: Шашлыки"), "Байдарки");
+      await s.press("Добавить вещь");
+      await s.fill(s.hinted("Например: Котелок"), "Весло");
+      await s.press("Добавить вещь"); // пустая строка не сохранится
       await save(s);
-      await s.waitForText("Байдарки");
+      await closed(s);
+      await s.waitForText("Байдарки", "весло");
       await s.press("Удалить", "Байдарки");
       await s.waitForNoText("Байдарки");
     });
@@ -243,9 +263,57 @@ describe("шаблоны", () => {
     const saved = (await owner.get("/api/event-templates")).json;
     assert.deepEqual(saved.map((t) => t.name).sort(), ["Сплав", "Шашлыки у реки"]);
     const edited = saved.find((t) => t.name === "Шашлыки у реки");
-    assert.deepEqual(JSON.parse(edited.blockTypes), ["food", "tent"]);
-    assert.equal(JSON.parse(edited.foodNorms)[0].items[0].product, "Мясо");
-    assert.equal(JSON.parse(edited.equipmentItems)[0].name, "Котёл");
+    assert.ok(!("foodNorms" in edited));
+    assert.deepEqual(JSON.parse(edited.blockTypes), ["food", "menu"]);
+    assert.deepEqual(JSON.parse(edited.equipmentItems), [
+      { name: "Котёл", quantity: "1 шт", itemMode: "bring" },
+    ]);
+  });
+
+  test("блюдо добавляется через окно, меняется и удаляется", async () => {
+    await withScreen({ client: owner, phone: true }, async (s) => {
+      s.page.on("dialog", (d) => d.accept());
+      await s.open();
+      await s.press("Шаблоны");
+      await s.press("Блюда");
+      await s.waitForText("Пока нет блюд");
+
+      await s.press("Добавить");
+      await s.waitForText("Новое блюдо", "Продукты на одного человека");
+      await s.fill(s.hinted("Например: Плов"), "Плов");
+      await s.fill(s.hinted("Продукт"), "Рис");
+      await s.fill(s.hinted("Кол-во"), "100");
+      assert.deepEqual(await s.values(`${modal} input[aria-label="Единица"]`), ["г"]);
+      await s.press("Добавить продукт");
+      await s.fill(nth("Продукт", 2), "Говядина");
+      await s.fill(nth("Кол-во", 2), "120");
+      await s.press("Добавить продукт"); // пустая строка не сохранится
+      await save(s);
+      await closed(s);
+      await s.waitForText("Блюда · 1 · количество на одного человека", "рис 100 г · говядина 120 г");
+
+      // Дубль не сохраняется, окно остаётся открытым с ошибкой.
+      await s.press("Добавить");
+      await s.fill(s.hinted("Например: Плов"), "  ПЛОВ ");
+      await save(s);
+      await s.waitForText("Блюдо с таким названием уже есть");
+      await s.press("Отмена");
+      await closed(s);
+
+      await s.press("Изменить", "Плов");
+      await s.waitForText("Изменить блюдо");
+      assert.deepEqual(await s.values(`${modal} input`), ["Плов", "Рис", "100", "г", "Говядина", "120", "г"]);
+      await s.fill(s.hinted("Например: Плов"), "Плов узбекский");
+      await s.press("Убрать"); // первая строка — рис
+      await save(s);
+      await closed(s);
+      await s.waitForText("Плов узбекский", "говядина 120 г");
+      assert.ok(!(await s.sees("рис 100 г")));
+
+      await s.press("Удалить", "Плов узбекский");
+      await s.waitForText("Пока нет блюд");
+    });
+    assert.deepEqual((await owner.get("/api/dishes")).json, []);
   });
 });
 
@@ -268,24 +336,24 @@ describe("окна", () => {
   };
 
   test("длинный шаблон листается от начала до конца", async () => {
-    const foodNorms = Array.from({ length: 8 }, (_, i) => ({
-      name: `Подблок ${i}`,
-      items: Array.from({ length: 6 }, () => ({ product: "Хлеб", quantity: "1", unit: "г" })),
+    const equipmentItems = Array.from({ length: 30 }, (_, i) => ({
+      name: `Вещь ${i}`,
+      quantity: "1 шт",
+      itemMode: "bring",
     }));
     const created = await owner.post("/api/event-templates", {
       name: "Длинный",
       blockTypes: ["food"],
-      foodNorms,
-      equipmentItems: [],
+      equipmentItems,
     });
     assert.equal(created.status, 201);
     for (const phone of [false, true]) {
       await withScreen({ client: owner, phone }, async (s) => {
         await s.open();
-        await s.press("Настройки");
+        await s.press("Шаблоны");
         await s.press("Изменить", "Длинный");
         await s.page.waitForSelector(modal);
-        await reachesBothEnds(s, `${modal} h2`, `${modal} button[type=submit]`);
+        await reachesBothEnds(s, `${modal} h2`, s.control("Добавить вещь"));
       });
     }
     assert.equal((await owner.del(`/api/event-templates/${created.json.id}`)).status, 200);

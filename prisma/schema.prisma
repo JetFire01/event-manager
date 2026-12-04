@@ -53,13 +53,24 @@ model EventTemplate {
   id              String   @id @default(cuid())
   name            String
   blockTypes      String   @default("[]")
-  foodNorms       String   @default("[]")
   equipmentItems  String   @default("[]")
   createdBy       String
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
   events Event[]
+}
+
+// Справочник блюд: продукты на одного человека, по ним считается список покупок.
+// Названия уникальны без учёта регистра и пробелов по краям — проверяется в коде
+// (SQLite не приводит кириллицу к нижнему регистру).
+model Dish {
+  id          String   @id @default(cuid())
+  name        String
+  ingredients String   @default("[]") // JSON: [{ product, quantity, unit }]
+  createdBy   String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }
 
 model Participant {

@@ -15,26 +15,29 @@ import { TelegramAuthButton } from "@/components/TelegramAuthButton";
 import { JoinEventModal } from "@/components/JoinEventModal";
 import { PeoplePicker, PickedPerson } from "@/components/PeoplePicker";
 import { AdminTab } from "@/components/AdminTab";
+import { Segmented } from "@/components/ui/Segmented";
+import { Sheet, SheetGroup, SheetRow } from "@/components/ui/Sheet";
 import { EventAccessFields, AccessMode, EVENT_PASSWORD_MIN } from "@/components/EventAccess";
 
 interface TemplateData {
   id: string;
   name: string;
   blockTypes: string;
-  foodNorms: string;
   equipmentItems: string;
   createdBy: string;
 }
 
+// Продукт блюда на одного человека (как в src/lib/dishes.ts).
 interface FoodNormProduct {
   product: string;
   quantity: string;
   unit: string;
 }
 
-interface FoodNormSubblock {
+interface DishData {
+  id: string;
   name: string;
-  items: FoodNormProduct[];
+  ingredients: string;
 }
 
 interface EquipmentItemTemplate {
@@ -102,7 +105,7 @@ export default function HomePage() {
   const { user, isLoading } = useAuth();
   const { lang, setLang } = useLang();
   const router = useRouter();
-  const [tab, setTab] = useState<"events" | "users" | "settings" | "admin">("events");
+  const [tab, setTab] = useState<"events" | "users" | "templates" | "admin">("events");
   const [events, setEvents] = useState<EventData[]>([]);
   const [users, setUsers] = useState<UserData[]>([]);
   const [showCreate, setShowCreate] = useState(false);
@@ -282,14 +285,14 @@ export default function HomePage() {
               {t("tab.users", lang)}
             </button>
             <button
-              onClick={() => setTab("settings")}
+              onClick={() => setTab("templates")}
               className={`${tabSize} py-1.5 font-medium rounded-[10px] transition-all ${
-                tab === "settings"
+                tab === "templates"
                   ? "bg-surface-card text-text-primary shadow-sm"
                   : "text-text-secondary hover:text-text-primary"
               }`}
             >
-              {t("tab.settings", lang)}
+              {t("tab.templates", lang)}
             </button>
             {user.isAdmin && (
               <button
@@ -393,18 +396,7 @@ export default function HomePage() {
 
         {tab === "admin" && user.isAdmin && <AdminTab />}
 
-        {tab === "settings" && (
-          <SettingsTab
-            requireAuth={() => {
-              if (!user) {
-                setPendingAction("create");
-                setShowAuth(true);
-                return false;
-              }
-              return true;
-            }}
-          />
-        )}
+        {tab === "templates" && <TemplatesTab />}
       </main>
 
       {/* Delete Event Modal */}
@@ -754,15 +746,29 @@ const ALL_BLOCK_TYPES: BlockType[] = [
   "custom",
 ];
 
-function SettingsTab({ requireAuth }: { requireAuth: () => boolean }) {
+// «Мангал» → «мангал» для строк-сводок; аббревиатуры («GPS-трекер») не трогаем.
+function lowerFirst(text: string) {
+  if (text.length > 1 && text[1] !== text[1].toLowerCase()) return text;
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+function TemplatesTab() {
   const { lang } = useLang();
+  const [sub, setSub] = useState<"events" | "dishes">("events");
   const [templates, setTemplates] = useState<TemplateData[]>([]);
-  const [editing, setEditing] = useState<TemplateData | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [dishes, setDishes] = useState<DishData[]>([]);
+  // "new" — окно создания, объект — окно правки.
+  const [editingTemplate, setEditingTemplate] = useState<TemplateData | "new" | null>(null);
+  const [editingDish, setEditingDish] = useState<DishData | "new" | null>(null);
 
   async function refreshTemplates() {
     const list = await loadList<TemplateData>("/api/event-templates");
     if (list) setTemplates(list);
+  }
+
+  async function refreshDishes() {
+    const list = await loadList<DishData>("/api/dishes");
+    if (list) setDishes(list);
   }
 
   useEffect(() => {
@@ -770,91 +776,241 @@ function SettingsTab({ requireAuth }: { requireAuth: () => boolean }) {
     loadList<TemplateData>("/api/event-templates").then((list) => {
       if (list && !cancelled) setTemplates(list);
     });
+    loadList<DishData>("/api/dishes").then((list) => {
+      if (list && !cancelled) setDishes(list);
+    });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  async function handleDelete(id: string) {
-    if (!requireAuth()) return;
+  async function deleteTemplate(id: string) {
     if (!confirm(t("templates.deleteConfirm", lang))) return;
     await fetch(`/api/event-templates/${id}`, { method: "DELETE" });
     refreshTemplates();
   }
 
-  return (
-    <div className="space-y-4">
-      <button
-        onClick={() => {
-          if (!requireAuth()) return;
-          setCreating(true);
-        }}
-        className="text-accent hover:underline text-sm font-medium"
-      >
-        {t("templates.addTemplate", lang)}
-      </button>
+  async function deleteDish(id: string) {
+    if (!confirm(t("dishes.deleteConfirm", lang))) return;
+    await fetch(`/api/dishes/${id}`, { method: "DELETE" });
+    refreshDishes();
+  }
 
-      {templates.length === 0 ? (
-        <p className="text-sm text-text-secondary">{t("templates.empty", lang)}</p>
-      ) : (
-        <div className="space-y-2">
-          {templates.map((tpl) => {
-            let blockTypes: string[] = [];
-            try {
-              blockTypes = JSON.parse(tpl.blockTypes);
-            } catch {}
+  const actions = "flex items-center gap-4 shrink-0 text-[15px]";
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <Segmented
+          label={t("tab.templates", lang)}
+          value={sub}
+          onChange={setSub}
+          options={[
+            { value: "events", label: t("templates.subEvents", lang) },
+            { value: "dishes", label: t("templates.subDishes", lang) },
+          ]}
+        />
+        <button
+          onClick={() => (sub === "events" ? setEditingTemplate("new") : setEditingDish("new"))}
+          className="text-[15px] font-semibold text-accent hover:opacity-70 transition-opacity"
+        >
+          {t("templates.add", lang)}
+        </button>
+      </div>
+
+      {sub === "events" &&
+        (templates.length === 0 ? (
+          <p className="px-1 text-sm text-text-secondary">{t("templates.empty", lang)}</p>
+        ) : (
+          templates.map((tpl) => {
+            const blockTypes = parseList<BlockType>(tpl.blockTypes).filter(
+              (type) => type in TEMPLATE_BLOCK_LABEL_KEYS
+            );
+            const items = parseList<EquipmentItemTemplate>(tpl.equipmentItems);
             return (
-              <Card key={tpl.id} className="flex items-start justify-between gap-3">
-                <div className="flex-1 min-w-0">
-                  <CardTitle>{tpl.name}</CardTitle>
-                  <div className="flex flex-wrap gap-1 mt-2">
-                    {blockTypes.map((bt) => (
-                      <Badge key={bt} variant="default">
-                        {blockTypeLabel(bt as BlockType, lang)}
-                      </Badge>
-                    ))}
+              <article
+                key={tpl.id}
+                className="bg-surface-card rounded-[var(--radius-apple-lg)] shadow-[var(--shadow-apple)]"
+              >
+                <div className="flex items-center justify-between gap-3 px-5 py-3">
+                  <h3 className="min-w-0 text-[17px] font-semibold text-text-primary break-words">
+                    {tpl.name}
+                  </h3>
+                  <div className={actions}>
+                    <button
+                      className="text-accent hover:opacity-70"
+                      onClick={() => setEditingTemplate(tpl)}
+                    >
+                      {t("templates.edit", lang)}
+                    </button>
+                    <button
+                      className="text-destructive hover:opacity-70"
+                      onClick={() => deleteTemplate(tpl.id)}
+                    >
+                      {t("templates.delete", lang)}
+                    </button>
                   </div>
                 </div>
-                <div className="flex flex-col gap-1 shrink-0">
-                  <button
-                    className="text-xs text-accent hover:underline px-2 py-1"
-                    onClick={() => {
-                      if (!requireAuth()) return;
-                      setEditing(tpl);
-                    }}
-                  >
-                    {t("templates.edit", lang)}
-                  </button>
-                  <button
-                    className="text-xs text-destructive hover:underline px-2 py-1"
-                    onClick={() => handleDelete(tpl.id)}
-                  >
-                    {t("templates.delete", lang)}
-                  </button>
+                <div className="border-t border-border-light px-5 py-3">
+                  <p className="mb-2 text-[13px] text-text-secondary">
+                    {t("templates.sections", lang)}
+                  </p>
+                  {blockTypes.length === 0 ? (
+                    <p className="text-[13px] text-text-secondary">{t("templates.none", lang)}</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {blockTypes.map((type) => (
+                        <span
+                          key={type}
+                          className="px-2.5 py-1 rounded-full bg-surface text-[13px] text-text-primary"
+                        >
+                          {blockTypeLabel(type, lang)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              </Card>
+                <div className="ml-5 pr-5 py-3 flex items-baseline justify-between gap-4 border-t border-border-light text-[15px]">
+                  <span className="shrink-0 text-text-primary">
+                    {t("templates.defaultItems", lang)}
+                  </span>
+                  <span className="flex min-w-0 text-text-secondary">
+                    {items.length === 0 ? (
+                      t("templates.none", lang)
+                    ) : (
+                      <>
+                        <span className="truncate">
+                          {items.map((it) => lowerFirst(it.name)).join(", ")}
+                        </span>
+                        <span className="shrink-0 whitespace-pre"> · {items.length}</span>
+                      </>
+                    )}
+                  </span>
+                </div>
+              </article>
             );
-          })}
-        </div>
-      )}
+          })
+        ))}
 
-      {(creating || editing) && (
+      {sub === "dishes" &&
+        (dishes.length === 0 ? (
+          <p className="px-1 text-sm text-text-secondary">{t("dishes.empty", lang)}</p>
+        ) : (
+          <>
+            <p className="px-5 pt-1 text-[13px] text-text-secondary">
+              {t("templates.subDishes", lang)} · {dishes.length} · {t("dishes.perPerson", lang)}
+            </p>
+            <ul className="bg-surface-card rounded-[var(--radius-apple-lg)] shadow-[var(--shadow-apple)] overflow-hidden">
+              {dishes.map((dish) => {
+                const ingredients = parseList<FoodNormProduct>(dish.ingredients)
+                  .map((p) => [lowerFirst(p.product), p.quantity, p.unit].filter(Boolean).join(" "))
+                  .join(" · ");
+                return (
+                  <li
+                    key={dish.id}
+                    className="ml-5 pr-5 py-2.5 flex items-center justify-between gap-3 border-t border-border-light first:border-t-0"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[15px] text-text-primary break-words">{dish.name}</p>
+                      {ingredients && (
+                        <p className="text-[13px] text-text-secondary break-words">{ingredients}</p>
+                      )}
+                    </div>
+                    <div className={actions}>
+                      <button
+                        className="text-accent hover:opacity-70"
+                        onClick={() => setEditingDish(dish)}
+                      >
+                        {t("templates.edit", lang)}
+                      </button>
+                      <button
+                        className="text-destructive hover:opacity-70"
+                        onClick={() => deleteDish(dish.id)}
+                      >
+                        {t("templates.delete", lang)}
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        ))}
+
+      {editingTemplate && (
         <TemplateEditorModal
-          key={editing?.id ?? "new"}
-          template={editing}
-          onClose={() => {
-            setCreating(false);
-            setEditing(null);
-          }}
+          key={editingTemplate === "new" ? "new" : editingTemplate.id}
+          template={editingTemplate === "new" ? null : editingTemplate}
+          onClose={() => setEditingTemplate(null)}
           onSaved={() => {
-            setCreating(false);
-            setEditing(null);
+            setEditingTemplate(null);
             refreshTemplates();
+          }}
+        />
+      )}
+      {editingDish && (
+        <DishEditorModal
+          key={editingDish === "new" ? "new" : editingDish.id}
+          dish={editingDish === "new" ? null : editingDish}
+          onClose={() => setEditingDish(null)}
+          onSaved={() => {
+            setEditingDish(null);
+            refreshDishes();
           }}
         />
       )}
     </div>
   );
+}
+
+const rowInput =
+  "min-w-0 bg-transparent py-2.5 text-[15px] text-text-primary placeholder:text-text-tertiary focus:outline-none";
+
+// Строка «Название» — подпись слева, значение справа.
+function NameField({
+  value,
+  onChange,
+  placeholder,
+  autoFocus,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  autoFocus: boolean;
+}) {
+  const { lang } = useLang();
+  return (
+    <SheetGroup>
+      <label className="flex items-center gap-3 px-4">
+        <span className="shrink-0 text-[15px] text-text-primary">{t("templates.name", lang)}</span>
+        <input
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
+          autoFocus={autoFocus}
+          className={`${rowInput} flex-1 text-right`}
+        />
+      </label>
+    </SheetGroup>
+  );
+}
+
+// Сохранение и ошибки, общие для окон шаблона и блюда.
+async function saveTo(
+  url: string,
+  method: "POST" | "PATCH",
+  payload: unknown,
+  lang: Lang
+): Promise<string | null> {
+  const res = await fetch(url, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }).catch(() => null);
+  if (res?.ok) return null;
+  if (res?.status === 409) return t("dishes.duplicate", lang);
+  const data = await res?.json().catch(() => ({}));
+  return data?.error || t("templates.saveError", lang);
 }
 
 // Монтируется при открытии, поэтому поля берутся из шаблона один раз.
@@ -870,8 +1026,7 @@ function TemplateEditorModal({
   const { lang } = useLang();
   const [name, setName] = useState(template?.name ?? "");
   const [blockTypes, setBlockTypes] = useState(() => parseList<BlockType>(template?.blockTypes));
-  const [foodNorms, setFoodNorms] = useState(() => parseList<FoodNormSubblock>(template?.foodNorms));
-  const [equipmentItems, setEquipmentItems] = useState(() =>
+  const [items, setItems] = useState(() =>
     parseList<EquipmentItemTemplate>(template?.equipmentItems)
   );
   const [error, setError] = useState("");
@@ -879,326 +1034,229 @@ function TemplateEditorModal({
 
   function toggleBlockType(type: BlockType) {
     setBlockTypes((prev) =>
-      prev.includes(type) ? prev.filter((t) => t !== type) : [...prev, type]
+      prev.includes(type) ? prev.filter((bt) => bt !== type) : [...prev, type]
     );
   }
 
-  function addSubblock() {
-    setFoodNorms((prev) => [...prev, { name: "", items: [] }]);
-  }
-  function removeSubblock(idx: number) {
-    setFoodNorms((prev) => prev.filter((_, i) => i !== idx));
-  }
-  function updateSubblockName(idx: number, value: string) {
-    setFoodNorms((prev) =>
-      prev.map((sb, i) => (i === idx ? { ...sb, name: value } : sb))
-    );
-  }
-  function addProduct(idx: number) {
-    setFoodNorms((prev) =>
-      prev.map((sb, i) =>
-        i === idx
-          ? { ...sb, items: [...sb.items, { product: "", quantity: "", unit: "" }] }
-          : sb
-      )
-    );
-  }
-  function updateProduct(
-    sbIdx: number,
-    pIdx: number,
-    field: keyof FoodNormProduct,
-    value: string
-  ) {
-    setFoodNorms((prev) =>
-      prev.map((sb, i) =>
-        i === sbIdx
-          ? {
-              ...sb,
-              items: sb.items.map((p, j) =>
-                j === pIdx ? { ...p, [field]: value } : p
-              ),
-            }
-          : sb
-      )
-    );
-  }
-  function removeProduct(sbIdx: number, pIdx: number) {
-    setFoodNorms((prev) =>
-      prev.map((sb, i) =>
-        i === sbIdx
-          ? { ...sb, items: sb.items.filter((_, j) => j !== pIdx) }
-          : sb
-      )
-    );
+  function updateItem(idx: number, patch: Partial<EquipmentItemTemplate>) {
+    setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
   }
 
-  function addEquipment() {
-    setEquipmentItems((prev) => [...prev, { name: "", quantity: "", itemMode: "bring" }]);
-  }
-  function updateEquipment(
-    idx: number,
-    field: keyof EquipmentItemTemplate,
-    value: string
-  ) {
-    setEquipmentItems((prev) =>
-      prev.map((it, i) => (i === idx ? { ...it, [field]: value } : it))
-    );
-  }
-  function removeEquipment(idx: number) {
-    setEquipmentItems((prev) => prev.filter((_, i) => i !== idx));
-  }
-
-  async function handleSave(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleSave() {
     setError("");
     if (name.trim().length < 2) {
       setError(t("auth.min2chars", lang));
       return;
     }
-
-    const cleanedFoodNorms = foodNorms
-      .map((sb) => ({
-        name: sb.name.trim(),
-        items: sb.items
-          .filter((p) => p.product.trim() !== "")
-          .map((p) => ({
-            product: p.product.trim(),
-            quantity: p.quantity.trim(),
-            unit: p.unit.trim(),
-          })),
-      }))
-      .filter((sb) => sb.name !== "" || sb.items.length > 0);
-
-    const cleanedEquipment = equipmentItems
-      .filter((it) => it.name.trim() !== "")
-      .map((it) => ({
-        name: it.name.trim(),
-        quantity: it.quantity.trim(),
-        itemMode: it.itemMode,
-      }));
-
     setSaving(true);
-    const payload = {
-      name: name.trim(),
-      blockTypes,
-      foodNorms: cleanedFoodNorms,
-      equipmentItems: cleanedEquipment,
-    };
-    const res = template
-      ? await fetch(`/api/event-templates/${template.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        })
-      : await fetch("/api/event-templates", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
+    const failure = await saveTo(
+      template ? `/api/event-templates/${template.id}` : "/api/event-templates",
+      template ? "PATCH" : "POST",
+      {
+        name: name.trim(),
+        blockTypes,
+        equipmentItems: items
+          .filter((it) => it.name.trim() !== "")
+          .map((it) => ({ name: it.name.trim(), quantity: it.quantity.trim(), itemMode: it.itemMode })),
+      },
+      lang
+    );
     setSaving(false);
-    if (res.ok) {
-      onSaved();
-    } else {
-      const data = await res.json().catch(() => ({}));
-      setError(data.error || "Error");
-    }
+    if (failure) setError(failure);
+    else onSaved();
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex p-4 bg-black/40 backdrop-blur-sm overflow-y-auto overscroll-contain"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <Sheet
+      title={template ? t("templates.editTitle", lang) : t("templates.newTitle", lang)}
+      cancelLabel={t("templates.cancel", lang)}
+      saveLabel={t("templates.save", lang)}
+      onClose={onClose}
+      onSave={handleSave}
+      saving={saving}
+      error={error}
     >
-      {/* m-auto, а не items-center: иначе у окна выше экрана верх недоступен. */}
-      <div className="w-full max-w-lg m-auto bg-surface-card rounded-[var(--radius-apple-lg)] shadow-[var(--shadow-apple-lg)]">
-        <div className="px-5 pt-5 pb-0">
-          <h2 className="text-lg font-semibold text-text-primary">
-            {template ? t("templates.editTitle", lang) : t("templates.newTitle", lang)}
-          </h2>
-        </div>
-        <form onSubmit={handleSave} className="p-5 flex flex-col gap-5">
-          <Input
-            label={t("templates.name", lang)}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={t("templates.namePlaceholder", lang)}
-            autoFocus
-          />
+      <NameField
+        value={name}
+        onChange={setName}
+        placeholder={t("templates.namePlaceholder", lang)}
+        autoFocus={!template}
+      />
 
-          <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium text-text-primary">
-              {t("templates.blocks", lang)}
-            </label>
-            <p className="text-xs text-text-secondary">
-              {t("templates.blocksHint", lang)}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {ALL_BLOCK_TYPES.map((bt) => {
-                const active = blockTypes.includes(bt);
-                return (
-                  <button
-                    type="button"
-                    key={bt}
-                    onClick={() => toggleBlockType(bt)}
-                    className={`px-3 py-1.5 text-xs rounded-[8px] border transition-colors ${
-                      active
-                        ? "bg-accent text-white border-accent"
-                        : "bg-surface text-text-secondary border-border hover:text-text-primary"
-                    }`}
-                  >
-                    {blockTypeLabel(bt, lang)}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-3">
-            <label className="text-sm font-medium text-text-primary">
-              {t("templates.foodNorms", lang)}
-            </label>
-            {foodNorms.map((sb, sbIdx) => (
-              <div
-                key={sbIdx}
-                className="border border-border rounded-[var(--radius-apple)] p-3 bg-surface space-y-2"
+      <SheetGroup label={t("templates.blocks", lang)}>
+        <div className="flex flex-wrap gap-2 p-3">
+          {ALL_BLOCK_TYPES.map((type) => {
+            const active = blockTypes.includes(type);
+            return (
+              <button
+                key={type}
+                type="button"
+                aria-pressed={active}
+                onClick={() => toggleBlockType(type)}
+                className={`px-3 py-1.5 rounded-full border text-[15px] transition-colors ${
+                  active
+                    ? "bg-accent border-accent text-white"
+                    : "border-border text-text-primary hover:border-accent/50"
+                }`}
               >
-                <div className="flex items-center gap-2">
-                  <input
-                    value={sb.name}
-                    onChange={(e) => updateSubblockName(sbIdx, e.target.value)}
-                    placeholder={t("templates.subblockNamePlaceholder", lang)}
-                    className="flex-1 px-3 py-1.5 bg-surface-card border border-border rounded-[8px] text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-accent/50"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => removeSubblock(sbIdx)}
-                    className="text-xs text-destructive hover:underline px-2"
-                  >
-                    {t("templates.removeSubblock", lang)}
-                  </button>
-                </div>
+                {blockTypeLabel(type, lang)}
+              </button>
+            );
+          })}
+        </div>
+      </SheetGroup>
 
-                {sb.items.length > 0 && (
-                  <div className="space-y-1">
-                    {sb.items.map((p, pIdx) => (
-                      <div key={pIdx} className="flex items-center gap-1">
-                        <input
-                          value={p.product}
-                          onChange={(e) =>
-                            updateProduct(sbIdx, pIdx, "product", e.target.value)
-                          }
-                          placeholder={t("templates.productPlaceholder", lang)}
-                          className="flex-1 min-w-0 px-2 py-1 bg-surface-card border border-border rounded-[6px] text-xs"
-                        />
-                        <input
-                          value={p.quantity}
-                          onChange={(e) =>
-                            updateProduct(sbIdx, pIdx, "quantity", e.target.value)
-                          }
-                          placeholder={t("templates.qty", lang)}
-                          inputMode="decimal"
-                          className="w-16 px-2 py-1 bg-surface-card border border-border rounded-[6px] text-xs"
-                        />
-                        <input
-                          value={p.unit}
-                          onChange={(e) =>
-                            updateProduct(sbIdx, pIdx, "unit", e.target.value)
-                          }
-                          placeholder={t("templates.unitPlaceholder", lang)}
-                          className="w-14 px-2 py-1 bg-surface-card border border-border rounded-[6px] text-xs"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => removeProduct(sbIdx, pIdx)}
-                          className="text-xs text-text-tertiary hover:text-destructive px-1"
-                          title={t("templates.removeProduct", lang)}
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
+      <SheetGroup label={t("templates.defaultItems", lang)}>
+        {items.map((item, idx) => (
+          <SheetRow key={idx} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1">
+            <input
+              value={item.name}
+              onChange={(e) => updateItem(idx, { name: e.target.value })}
+              placeholder={t("templates.equipmentNamePlaceholder", lang)}
+              className={`${rowInput} flex-1 basis-32`}
+            />
+            <input
+              value={item.quantity}
+              onChange={(e) => updateItem(idx, { quantity: e.target.value })}
+              placeholder={t("templates.equipmentQtyPlaceholder", lang)}
+              className={`${rowInput} w-24 text-text-secondary`}
+            />
+            <div className="flex flex-1 basis-full sm:basis-auto sm:flex-none items-center justify-between gap-3 pb-1.5 sm:pb-0">
+              <Segmented
+                size="sm"
+                value={item.itemMode === "buy" ? "buy" : "bring"}
+                onChange={(itemMode) => updateItem(idx, { itemMode })}
+                options={[
+                  { value: "bring", label: t("templates.equipmentModeBring", lang) },
+                  { value: "buy", label: t("templates.equipmentModeBuy", lang) },
+                ]}
+              />
+              <button
+                type="button"
+                onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
+                className="text-[15px] text-destructive hover:opacity-70"
+              >
+                {t("templates.removeEquipment", lang)}
+              </button>
+            </div>
+          </SheetRow>
+        ))}
+        <SheetRow>
+          <button
+            type="button"
+            onClick={() => setItems((prev) => [...prev, { name: "", quantity: "", itemMode: "bring" }])}
+            className="py-3 text-[15px] font-semibold text-accent hover:opacity-70"
+          >
+            {t("templates.addItem", lang)}
+          </button>
+        </SheetRow>
+      </SheetGroup>
+    </Sheet>
+  );
+}
 
-                <button
-                  type="button"
-                  onClick={() => addProduct(sbIdx)}
-                  className="text-xs text-accent hover:underline"
-                >
-                  {t("templates.addProduct", lang)}
-                </button>
-              </div>
-            ))}
+function DishEditorModal({
+  dish,
+  onClose,
+  onSaved,
+}: {
+  dish: DishData | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { lang } = useLang();
+  const emptyRow = (): FoodNormProduct => ({
+    product: "",
+    quantity: "",
+    unit: t("dishes.unitDefault", lang),
+  });
+  const [name, setName] = useState(dish?.name ?? "");
+  const [rows, setRows] = useState<FoodNormProduct[]>(() =>
+    dish ? parseList<FoodNormProduct>(dish.ingredients) : [emptyRow()]
+  );
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  function updateRow(idx: number, patch: Partial<FoodNormProduct>) {
+    setRows((prev) => prev.map((row, i) => (i === idx ? { ...row, ...patch } : row)));
+  }
+
+  async function handleSave() {
+    setError("");
+    if (name.trim().length < 2) {
+      setError(t("auth.min2chars", lang));
+      return;
+    }
+    setSaving(true);
+    const failure = await saveTo(
+      dish ? `/api/dishes/${dish.id}` : "/api/dishes",
+      dish ? "PATCH" : "POST",
+      { name: name.trim(), ingredients: rows.filter((row) => row.product.trim() !== "") },
+      lang
+    );
+    setSaving(false);
+    if (failure) setError(failure);
+    else onSaved();
+  }
+
+  return (
+    <Sheet
+      title={dish ? t("dishes.editTitle", lang) : t("dishes.newTitle", lang)}
+      cancelLabel={t("templates.cancel", lang)}
+      saveLabel={t("templates.save", lang)}
+      onClose={onClose}
+      onSave={handleSave}
+      saving={saving}
+      error={error}
+    >
+      <NameField
+        value={name}
+        onChange={setName}
+        placeholder={t("dishes.namePlaceholder", lang)}
+        autoFocus={!dish}
+      />
+
+      <SheetGroup label={t("dishes.ingredients", lang)}>
+        {rows.map((row, idx) => (
+          <SheetRow key={idx} className="flex items-center gap-3">
+            <input
+              value={row.product}
+              onChange={(e) => updateRow(idx, { product: e.target.value })}
+              placeholder={t("dishes.productPlaceholder", lang)}
+              className={`${rowInput} flex-1`}
+            />
+            <input
+              value={row.quantity}
+              onChange={(e) => updateRow(idx, { quantity: e.target.value })}
+              placeholder={t("dishes.qtyPlaceholder", lang)}
+              inputMode="decimal"
+              className={`${rowInput} w-14 text-right`}
+            />
+            <input
+              value={row.unit}
+              onChange={(e) => updateRow(idx, { unit: e.target.value })}
+              aria-label={t("dishes.unit", lang)}
+              className={`${rowInput} w-10 text-text-secondary`}
+            />
             <button
               type="button"
-              onClick={addSubblock}
-              className="text-sm text-accent hover:underline self-start"
+              onClick={() => setRows((prev) => prev.filter((_, i) => i !== idx))}
+              className="shrink-0 text-[15px] text-destructive hover:opacity-70"
             >
-              {t("templates.addSubblock", lang)}
+              {t("dishes.remove", lang)}
             </button>
-          </div>
-
-          <div className="flex flex-col gap-3">
-            <label className="text-sm font-medium text-text-primary">
-              {t("templates.equipment", lang)}
-            </label>
-            {equipmentItems.map((it, idx) => (
-              <div key={idx} className="flex items-center gap-1">
-                <input
-                  value={it.name}
-                  onChange={(e) => updateEquipment(idx, "name", e.target.value)}
-                  placeholder={t("templates.equipmentNamePlaceholder", lang)}
-                  className="flex-1 min-w-0 px-2 py-1 bg-surface-card border border-border rounded-[6px] text-xs"
-                />
-                <input
-                  value={it.quantity}
-                  onChange={(e) => updateEquipment(idx, "quantity", e.target.value)}
-                  placeholder={t("templates.equipmentQtyPlaceholder", lang)}
-                  className="w-20 px-2 py-1 bg-surface-card border border-border rounded-[6px] text-xs"
-                />
-                <select
-                  value={it.itemMode}
-                  onChange={(e) =>
-                    updateEquipment(idx, "itemMode", e.target.value as "bring" | "buy")
-                  }
-                  className="px-2 py-1 bg-surface-card border border-border rounded-[6px] text-xs"
-                >
-                  <option value="bring">{t("templates.equipmentModeBring", lang)}</option>
-                  <option value="buy">{t("templates.equipmentModeBuy", lang)}</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={() => removeEquipment(idx)}
-                  className="text-xs text-text-tertiary hover:text-destructive px-1"
-                  title={t("templates.removeEquipment", lang)}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              onClick={addEquipment}
-              className="text-sm text-accent hover:underline self-start"
-            >
-              {t("templates.addEquipment", lang)}
-            </button>
-          </div>
-
-          {error && <p className="text-sm text-destructive">{error}</p>}
-
-          <div className="flex gap-2 pt-2">
-            <Button type="submit" disabled={saving}>
-              {t("admin.save", lang)}
-            </Button>
-            <Button type="button" variant="ghost" onClick={onClose}>
-              {t("admin.cancel", lang)}
-            </Button>
-          </div>
-        </form>
-      </div>
-    </div>
+          </SheetRow>
+        ))}
+        <SheetRow>
+          <button
+            type="button"
+            onClick={() => setRows((prev) => [...prev, emptyRow()])}
+            className="py-3 text-[15px] font-semibold text-accent hover:opacity-70"
+          >
+            {t("dishes.addProduct", lang)}
+          </button>
+        </SheetRow>
+      </SheetGroup>
+    </Sheet>
   );
 }

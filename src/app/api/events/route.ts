@@ -115,26 +115,20 @@ export async function POST(request: NextRequest) {
 
     if (template) {
       let blockTypes: string[] = [];
-      let foodNorms: unknown[] = [];
       let equipmentItems: Array<{ name: string; quantity?: string; itemMode?: string }> = [];
       try { blockTypes = JSON.parse(template.blockTypes); } catch {}
-      try { foodNorms = JSON.parse(template.foodNorms); } catch {}
       try { equipmentItems = JSON.parse(template.equipmentItems); } catch {}
 
       let order = 0;
       for (const type of blockTypes) {
         const config = BLOCK_TYPES[type as BlockType];
         if (!config) continue;
-        const blockConfig: Record<string, unknown> = {};
-        if (type === "food" && Array.isArray(foodNorms) && foodNorms.length > 0) {
-          blockConfig.foodNorms = foodNorms;
-        }
         const block = await tx.block.create({
           data: {
             eventId: created.id,
             type,
             title: config.defaultTitle,
-            config: JSON.stringify(blockConfig),
+            config: "{}",
             sortOrder: order++,
           },
         });

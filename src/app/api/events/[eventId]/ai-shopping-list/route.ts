@@ -3,16 +3,11 @@ import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { isParticipant } from "@/lib/event-access";
 import { callGemini, GeminiError } from "@/lib/gemini";
+import { DishIngredient, dishKey, parseIngredients } from "@/lib/dishes";
 
-interface FoodNormProduct {
-  product: string;
-  quantity: string;
-  unit: string;
-}
-
-interface FoodNormSubblock {
+interface DishNorm {
   name: string;
-  items: FoodNormProduct[];
+  items: DishIngredient[];
 }
 
 interface MenuItemData {
@@ -120,9 +115,12 @@ export async function POST(
   const attendees = event.participants.filter((p) => p.attending === "yes");
   const numAttending = Math.max(attendees.length, 1);
 
-  const foodNorms: FoodNormSubblock[] = event.eventType
-    ? safeParse<FoodNormSubblock[]>(event.eventType.foodNorms, [])
-    : [];
+  // Нормы — из справочника блюд, только для блюд, которые есть в меню
+  // (название без учёта регистра и пробелов по краям). Остальное ИИ придумает сам.
+  const menuKeys = new Set(menuItems.map((m) => dishKey(m.name)));
+  const foodNorms: DishNorm[] = (await prisma.dish.findMany({ orderBy: { createdAt: "asc" } }))
+    .filter((d) => menuKeys.has(dishKey(d.name)))
+    .map((d) => ({ name: d.name, items: parseIngredients(d.ingredients) }));
 
   let pastComments: { eventTitle: string; comments: string[] }[] = [];
   if (event.eventTypeId) {
@@ -204,7 +202,7 @@ function buildPrompt({
   extraInstructions,
 }: {
   menuItems: { name: string; dayIndex: number; meal: string }[];
-  foodNorms: FoodNormSubblock[];
+  foodNorms: DishNorm[];
   numAttending: number;
   pastComments: { eventTitle: string; comments: string[] }[];
   eventTypeName: string | null;
@@ -228,7 +226,7 @@ function buildPrompt({
             return `▸ Блюдо: "${sb.name}" — расход на 1 человека:\n${items || "   (нет данных)"}`;
           })
           .join("\n\n")
-      : "(норм по продуктам в шаблоне ивента нет — ингредиенты придумай сам, исходя из обычных рецептов)";
+      : "(в справочнике блюд нет ни одного блюда из меню — ингредиенты придумай сам, исходя из обычных рецептов)";
 
   const commentsBlock =
     pastComments.length > 0
@@ -248,7 +246,7 @@ function buildPrompt({
 БЛЮДА ИЗ МЕНЮ (что готовим):
 ${menuList}
 
-БАЗОВЫЕ НОРМЫ РАСХОДА ИЗ ШАБЛОНА ТУСОВКИ (на 1 человека):
+НОРМЫ РАСХОДА ИЗ СПРАВОЧНИКА БЛЮД (на 1 человека):
 ${normsBlock}
 
 ЗАМЕЧАНИЯ С ПРОШЛЫХ ТАКИХ ЖЕ ТУСОВОК (что было в избытке/недостатке):
@@ -256,8 +254,8 @@ ${commentsBlock}
 
 ЗАДАЧА:
 1. Для каждого блюда из меню:
-   • Если оно совпадает (или близко по названию) с блюдом из норм — посчитай продукты, умножив норму на 1 человека на ${numAttending} участников.
-   • Если блюда нет в нормах — сам придумай разумный набор ингредиентов и количество для ${numAttending} человек.
+   • Если для него есть нормы из справочника блюд — посчитай продукты, умножив норму на 1 человека на ${numAttending} участников.
+   • Если норм для блюда нет — сам придумай разумный набор ингредиентов и количество для ${numAttending} человек.
 2. Объедини одинаковые продукты разных блюд в одну позицию (суммируй количества), но при этом в notes укажи, для каких блюд он пойдёт.
 3. Учти замечания афтепати: если в прошлый раз "слишком много" чего-то — уменьши, если "не хватило" — увеличь. Кратко объясни в rationale, как ты учёл замечания.
 4. Используй разумные единицы измерения (кг, г, шт, л, мл, упак).

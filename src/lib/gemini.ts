@@ -1,4 +1,6 @@
-const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+// GEMINI_API_BASE — подмена адреса для тестов (поддельный ИИ), как TELEGRAM_API_BASE.
+const GEMINI_BASE =
+  process.env.GEMINI_API_BASE || "https://generativelanguage.googleapis.com/v1beta/models";
 
 export interface GeminiSchema {
   type: string;

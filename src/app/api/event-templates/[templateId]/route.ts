@@ -35,9 +35,6 @@ export async function PATCH(
   if (Array.isArray(body.blockTypes)) {
     data.blockTypes = JSON.stringify(body.blockTypes);
   }
-  if (Array.isArray(body.foodNorms)) {
-    data.foodNorms = JSON.stringify(body.foodNorms);
-  }
   if (Array.isArray(body.equipmentItems)) {
     data.equipmentItems = JSON.stringify(body.equipmentItems);
   }

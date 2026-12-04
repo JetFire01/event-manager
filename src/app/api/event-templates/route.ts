@@ -16,7 +16,7 @@ export async function POST(request: NextRequest) {
   }
 
   const body = await request.json();
-  const { name, blockTypes, foodNorms, equipmentItems } = body;
+  const { name, blockTypes, equipmentItems } = body;
 
   if (!name || typeof name !== "string" || name.trim().length < 2) {
     return NextResponse.json(
@@ -29,7 +29,6 @@ export async function POST(request: NextRequest) {
     data: {
       name: name.trim(),
       blockTypes: JSON.stringify(Array.isArray(blockTypes) ? blockTypes : []),
-      foodNorms: JSON.stringify(Array.isArray(foodNorms) ? foodNorms : []),
       equipmentItems: JSON.stringify(
         Array.isArray(equipmentItems) ? equipmentItems : []
       ),
