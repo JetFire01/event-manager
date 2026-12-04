@@ -46,6 +46,7 @@ export interface EventDetails {
   startDate: string | null;
   endDate: string | null;
   lastActivity: string;
+  archivedAt?: string | null; // в архиве — только чтение (переводы отмечать можно)
   participants: EventParticipant[];
   blocks: EventBlock[];
   purchases?: { id: string; item: string; amount: number; buyer: { id: string; nickname: string } }[];

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
-import { isParticipant } from "@/lib/event-access";
+import { isParticipant, rejectIfArchived } from "@/lib/event-access";
 import { BLOCK_TYPES, BlockType } from "@/lib/blocks";
 
 export async function POST(
@@ -17,6 +17,8 @@ export async function POST(
   if (!(await isParticipant(eventId, user.userId))) {
     return NextResponse.json({ error: "Нет доступа к этому ивенту" }, { status: 403 });
   }
+  const archived = await rejectIfArchived(eventId);
+  if (archived) return archived;
   const body = await request.json();
   const { type, title, config, dayIndex } = body;
 
@@ -67,6 +69,8 @@ export async function PATCH(
   if (!(await isParticipant(eventId, user.userId))) {
     return NextResponse.json({ error: "Нет доступа к этому ивенту" }, { status: 403 });
   }
+  const archived = await rejectIfArchived(eventId);
+  if (archived) return archived;
   const body = await request.json();
   const { blockId, direction } = body;
 

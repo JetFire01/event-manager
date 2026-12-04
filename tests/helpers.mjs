@@ -151,6 +151,55 @@ class Client {
   }
 }
 
+// Поддельный Open-Meteo (поиск места и прогноз). places: название → место; без
+// совпадения место «не найдено». Прогноз — 16 дней с today, погода по кругу.
+class FakeOpenMeteo {
+  requests = [];
+  places = new Map();
+  today = new Date().toISOString().slice(0, 10);
+  fail = false;
+
+  async listen() {
+    this.server = http.createServer((req, res) => {
+      const url = new URL(req.url, "http://x");
+      this.requests.push(url);
+      const send = (status, body) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(body));
+      };
+      if (this.fail) return send(500, { error: true, reason: "test" });
+      if (url.pathname === "/v1/search") {
+        const place = this.places.get(url.searchParams.get("name"));
+        return send(200, place ? { results: [place] } : {});
+      }
+      if (url.pathname === "/v1/forecast") {
+        const time = Array.from({ length: 16 }, (_, i) => {
+          const d = new Date(`${this.today}T00:00:00Z`);
+          d.setUTCDate(d.getUTCDate() + i);
+          return d.toISOString().slice(0, 10);
+        });
+        return send(200, {
+          daily: {
+            time,
+            weather_code: time.map((_, i) => [0, 3, 61, 95][i % 4]),
+            temperature_2m_max: time.map((_, i) => 20 + i),
+            temperature_2m_min: time.map((_, i) => -i),
+            precipitation_probability_max: time.map((_, i) => i * 5),
+          },
+        });
+      }
+      send(404, {});
+    });
+    await new Promise((r) => this.server.listen(0, "127.0.0.1", r));
+    this.url = `http://127.0.0.1:${this.server.address().port}`;
+  }
+
+  close() {
+    this.server.closeAllConnections();
+    this.server.close();
+  }
+}
+
 async function freePort() {
   const server = createServer();
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -166,11 +215,14 @@ export async function createApp() {
   const base = `http://127.0.0.1:${port}`;
   const telegram = new FakeTelegram();
   await telegram.listen();
+  const weather = new FakeOpenMeteo();
+  await weather.listen();
 
   const app = {
     dir,
     base,
     telegram,
+    weather,
     dbPath: join(dir, "test.db"),
     log: "",
     client: () => new Client(base),
@@ -192,6 +244,8 @@ export async function createApp() {
           ADMIN_TELEGRAM_IDS: "1001, 1002",
           APP_URL: base,
           BACKUP_FIRST_CHECK_MS: "3600000",
+          LIFECYCLE_FIRST_CHECK_MS: "3600000", // архив и напоминания — только где тест просит
+          OPEN_METEO_BASE: weather.url,
           ...env,
         },
       });
@@ -260,6 +314,7 @@ export async function createApp() {
   after(async () => {
     await app.stop();
     telegram.close();
+    weather.close();
   });
   process.on("exit", () => app.proc?.kill("SIGKILL"));
   return app;

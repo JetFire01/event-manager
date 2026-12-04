@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
-import { isParticipant } from "@/lib/event-access";
+import { isParticipant, rejectIfArchived } from "@/lib/event-access";
 
 export async function PUT(
   request: NextRequest,
@@ -15,6 +15,8 @@ export async function PUT(
   if (!(await isParticipant(eventId, user.userId))) {
     return NextResponse.json({ error: "Нет доступа к этому ивенту" }, { status: 403 });
   }
+  const archived = await rejectIfArchived(eventId);
+  if (archived) return archived;
 
   const body = await request.json();
   const { blockId, response, attending, arrivalDay, expectedVersion } = body;

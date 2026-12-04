@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { useLang, t } from "@/lib/i18n";
+import { useAuth } from "@/hooks/useAuth";
 import { EventDetails } from "./EventContext";
 
 interface TemplateInfo {
@@ -13,6 +14,8 @@ interface TemplateInfo {
 // Название, описание и тип тусовки над разделами (перенесено со «Статистики»).
 export function EventHeader({ event, onChanged }: { event: EventDetails; onChanged: () => void }) {
   const { lang } = useLang();
+  const { user } = useAuth();
+  const archived = !!event.archivedAt;
   const [editingDesc, setEditingDesc] = useState(false);
   const [descText, setDescText] = useState("");
   const [templates, setTemplates] = useState<TemplateInfo[]>([]);
@@ -35,6 +38,7 @@ export function EventHeader({ event, onChanged }: { event: EventDetails; onChang
   }
 
   function startEditingDesc() {
+    if (archived) return;
     setDescText(event.description || "");
     setEditingDesc(true);
   }
@@ -42,6 +46,20 @@ export function EventHeader({ event, onChanged }: { event: EventDetails; onChang
   return (
     <div>
       <h1 className="text-2xl leading-8 font-bold text-text-primary break-words">{event.title}</h1>
+      {archived && (
+        <div className="mt-3 px-4 py-3 rounded-[var(--radius-apple)] bg-surface-card text-[15px] text-text-secondary">
+          {t("event.archived", lang)}
+          {user?.userId === event.createdBy && (
+            <button
+              type="button"
+              onClick={() => patch({ archived: false })}
+              className="block mt-1 text-accent hover:opacity-70"
+            >
+              {t("event.unarchive", lang)}
+            </button>
+          )}
+        </div>
+      )}
       {editingDesc ? (
         <div className="mt-2 space-y-2">
           <textarea
@@ -74,7 +92,7 @@ export function EventHeader({ event, onChanged }: { event: EventDetails; onChang
         >
           {event.description}
         </p>
-      ) : (
+      ) : archived ? null : (
         <button className="mt-1 text-sm text-accent hover:underline" onClick={startEditingDesc}>
           {t("event.addDescription", lang)}
         </button>
@@ -105,7 +123,7 @@ export function EventHeader({ event, onChanged }: { event: EventDetails; onChang
           </div>
         ) : (
           <button
-            onClick={() => setEditingType(true)}
+            onClick={() => !archived && setEditingType(true)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-[8px] bg-surface text-text-secondary hover:text-text-primary transition-colors border border-border"
           >
             <span>{t("templates.eventType", lang)}:</span>

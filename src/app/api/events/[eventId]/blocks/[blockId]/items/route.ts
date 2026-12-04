@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { touchEvent } from "@/lib/activity";
 import { getCurrentUser } from "@/lib/auth";
-import { isParticipant } from "@/lib/event-access";
+import { isParticipant, rejectIfArchived } from "@/lib/event-access";
 import { AUTHOR_KEYS } from "@/lib/blocks";
 
 export async function POST(
@@ -17,6 +17,8 @@ export async function POST(
   if (!(await isParticipant(eventId, user.userId))) {
     return NextResponse.json({ error: "Нет доступа к этому ивенту" }, { status: 403 });
   }
+  const archived = await rejectIfArchived(eventId);
+  if (archived) return archived;
 
   const body = await request.json();
   if (typeof body.name !== "string" || !body.name.trim()) {
@@ -68,6 +70,8 @@ export async function PATCH(
   if (!(await isParticipant(eventId, user.userId))) {
     return NextResponse.json({ error: "Нет доступа к этому ивенту" }, { status: 403 });
   }
+  const archived = await rejectIfArchived(eventId);
+  if (archived) return archived;
 
   const block = await prisma.block.findUnique({
     where: { id: blockId },
@@ -135,6 +139,8 @@ export async function DELETE(
   if (!(await isParticipant(eventId, user.userId))) {
     return NextResponse.json({ error: "Нет доступа к этому ивенту" }, { status: 403 });
   }
+  const archived = await rejectIfArchived(eventId);
+  if (archived) return archived;
 
   if (!itemId) {
     const block = await prisma.block.findUnique({

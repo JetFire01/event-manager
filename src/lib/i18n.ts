@@ -11,6 +11,40 @@ const translations = {
 
   // Tabs
   "tab.events": { ru: "Тусовки", en: "Events" },
+  "event.archive": { ru: "Архив", en: "Archive" },
+  "event.archived": {
+    ru: "Тусовка в архиве: прошёл месяц после окончания. Менять ничего нельзя, но переводы отмечать можно.",
+    en: "This event is archived: a month has passed since it ended. Nothing can be changed, but transfers can still be marked.",
+  },
+  "event.unarchive": { ru: "Вернуть из архива", en: "Restore from archive" },
+  "weather.title": { ru: "Погода", en: "Weather" },
+  "weather.tooFar": {
+    ru: "Прогноз появится за 16 дней до начала.",
+    en: "The forecast will appear 16 days before the start.",
+  },
+  "weather.partial": {
+    ru: "На остальные дни прогноз появится позже — он есть только на 16 дней вперёд.",
+    en: "The forecast for the remaining days will appear later — it only covers 16 days ahead.",
+  },
+  "weather.notFound": {
+    ru: "Не нашли «{place}» на карте — уточните место, например город или озеро.",
+    en: "Couldn't find “{place}” on the map — try a nearby town or lake.",
+  },
+  "weather.noPlace": {
+    ru: "Укажите место — здесь появится прогноз погоды.",
+    en: "Add a place to see the weather forecast here.",
+  },
+  "weather.rainChance": { ru: "осадки", en: "rain" },
+  "weather.clear": { ru: "Ясно", en: "Clear" },
+  "weather.mostlyClear": { ru: "Малооблачно", en: "Mostly clear" },
+  "weather.partlyCloudy": { ru: "Переменная облачность", en: "Partly cloudy" },
+  "weather.overcast": { ru: "Пасмурно", en: "Overcast" },
+  "weather.fog": { ru: "Туман", en: "Fog" },
+  "weather.drizzle": { ru: "Морось", en: "Drizzle" },
+  "weather.rain": { ru: "Дождь", en: "Rain" },
+  "weather.snow": { ru: "Снег", en: "Snow" },
+  "weather.thunder": { ru: "Гроза", en: "Thunderstorm" },
+  "weather.unknown": { ru: "Нет данных", en: "No data" },
   "tab.users": { ru: "Пользователи", en: "Users" },
   "tab.templates": { ru: "Шаблоны", en: "Templates" },
   "tab.admin2": { ru: "Админка", en: "Admin" },
@@ -589,7 +623,7 @@ const translations = {
   "money.splitNone": { ru: "в расчёт не входит", en: "not in the split" },
 } as const;
 
-type TranslationKey = keyof typeof translations;
+export type TranslationKey = keyof typeof translations;
 
 // Название блока на нужном языке. Блоки хранят название в базе на том языке,
 // на котором их создали; стандартные названия переводим, свои — оставляем как есть.
@@ -682,6 +716,9 @@ const serverErrors: Record<string, string> = {
   "Вы не участник этого ивента": "You are not in this event",
   "Вход через Telegram не настроен на сервере": "Telegram sign-in is not set up on the server",
   "В блоке Меню нет блюд. Сначала добавьте блюда.": "The menu has no dishes. Add dishes first.",
+  "Тусовка в архиве — изменить ничего нельзя": "The event is archived and can't be changed",
+  "Вернуть из архива может только организатор": "Only the organizer can restore the event from the archive",
+  "Не удалось получить прогноз погоды": "Couldn't get the weather forecast",
 };
 
 // Ошибки с подставленными данными: русское начало → английское.

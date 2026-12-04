@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
-import { isParticipant } from "@/lib/event-access";
+import { isParticipant, rejectIfArchived } from "@/lib/event-access";
 import { callGemini, GeminiError } from "@/lib/gemini";
 import { DishIngredient, dishKey, parseIngredients } from "@/lib/dishes";
 
@@ -79,6 +79,8 @@ export async function POST(
   if (!(await isParticipant(eventId, user.userId))) {
     return NextResponse.json({ error: "Нет доступа к этому ивенту" }, { status: 403 });
   }
+  const archived = await rejectIfArchived(eventId);
+  if (archived) return archived;
   const body = await request.json().catch(() => ({}));
   const extraInstructions: string | undefined =
     typeof body?.extraInstructions === "string" ? body.extraInstructions.trim() : undefined;

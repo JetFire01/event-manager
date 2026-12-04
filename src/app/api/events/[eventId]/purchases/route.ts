@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
-import { isParticipant } from "@/lib/event-access";
+import { isParticipant, rejectIfArchived } from "@/lib/event-access";
 
 export async function POST(
   request: NextRequest,
@@ -15,6 +15,8 @@ export async function POST(
   if (!(await isParticipant(eventId, user.userId))) {
     return NextResponse.json({ error: "Нет доступа к этому ивенту" }, { status: 403 });
   }
+  const archived = await rejectIfArchived(eventId);
+  if (archived) return archived;
 
   const body = await request.json();
   const { category, item, amount, splitRule, blockId } = body;
@@ -78,6 +80,8 @@ export async function DELETE(
   if (!(await isParticipant(eventId, user.userId))) {
     return NextResponse.json({ error: "Нет доступа к этому ивенту" }, { status: 403 });
   }
+  const archived = await rejectIfArchived(eventId);
+  if (archived) return archived;
 
   const { searchParams } = new URL(request.url);
   const purchaseId = searchParams.get("purchaseId");

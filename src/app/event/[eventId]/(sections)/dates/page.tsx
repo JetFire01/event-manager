@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useEventDetails } from "@/components/event/EventContext";
 import { Card, EmptyCard, ErrorText, Group, GroupLabel, Row, SectionHeader } from "@/components/event/Section";
-import { plural, t, useLang, serverError } from "@/lib/i18n";
+import { plural, t, useLang, serverError, type TranslationKey } from "@/lib/i18n";
 import { formatDateRange } from "@/lib/overview";
 import { addDays, buildPresence, Presence, PresenceDay } from "@/lib/presence";
 import { eventApi, parseJson } from "@/lib/event-api";
+import { formatTemp, weatherKind, type Weather } from "@/lib/weather";
 
 type Lang = "ru" | "en";
 
@@ -59,14 +60,24 @@ export default function DatesPage() {
   return (
     <>
       <SectionHeader title={title} aside={aside} onEdit={block ? () => setEditing(true) : undefined} />
-      {presence ? <DatesView presence={presence} lang={lang} place={String(parseJson(block?.config).place || "")} /> : (
+      {presence ? <DatesView eventId={event.id} presence={presence} lang={lang} place={String(parseJson(block?.config).place || "")} /> : (
         <EmptyCard>{t("dates.empty", lang)}</EmptyCard>
       )}
     </>
   );
 }
 
-function DatesView({ presence, lang, place }: { presence: Presence; lang: Lang; place: string }) {
+function DatesView({
+  eventId,
+  presence,
+  lang,
+  place,
+}: {
+  eventId: string;
+  presence: Presence;
+  lang: Lang;
+  place: string;
+}) {
   const today = new Date().toISOString().slice(0, 10);
   const initial = today >= presence.start && today <= presence.end ? today : presence.start;
   const [selected, setSelected] = useState(initial);
@@ -136,6 +147,78 @@ function DatesView({ presence, lang, place }: { presence: Presence; lang: Lang; 
         <Row label={t("dates.allDays", lang)}>{people(presence.allDays)}</Row>
         {place && <Row label={t("dates.place", lang)}>{place}</Row>}
       </Group>
+
+      <WeatherGroup eventId={eventId} lang={lang} watch={`${place}|${presence.start}|${presence.end}`} />
+    </>
+  );
+}
+
+// Прогноз погоды на дни тусовки (Open-Meteo через наш сервер, /api/events/[id]/weather).
+function WeatherGroup({ eventId, lang, watch }: { eventId: string; lang: Lang; watch: string }) {
+  const [weather, setWeather] = useState<Weather | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    fetch(`/api/events/${eventId}/weather?lang=${lang}`)
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!alive) return;
+        setWeather(res.ok ? data : null);
+        setError(res.ok ? "" : data.error || t("weather.unknown", lang));
+      })
+      .catch(() => alive && setError(t("weather.unknown", lang)));
+    return () => {
+      alive = false;
+    };
+  }, [eventId, lang, watch]);
+
+  if (error) {
+    return (
+      <>
+        <GroupLabel>{t("weather.title", lang)}</GroupLabel>
+        <ErrorText>{serverError(error, lang)}</ErrorText>
+      </>
+    );
+  }
+  if (!weather || weather.status === "past" || weather.status === "no_dates") return null;
+  if (weather.status !== "ok") {
+    const text =
+      weather.status === "too_far"
+        ? t("weather.tooFar", lang)
+        : weather.status === "not_found"
+          ? t("weather.notFound", lang).replace("{place}", weather.query)
+          : t("weather.noPlace", lang);
+    return (
+      <>
+        <GroupLabel>{t("weather.title", lang)}</GroupLabel>
+        <EmptyCard>{text}</EmptyCard>
+      </>
+    );
+  }
+  return (
+    <>
+      <GroupLabel>
+        {t("weather.title", lang)} · {weather.place}
+      </GroupLabel>
+      <Card>
+        {weather.days.map((d) => {
+          const kind = weatherKind(d.code);
+          return (
+            <Row key={d.date} label={`${kind.icon} ${weekdayDate(d.date, lang)}`} sub={t(kind.key as TranslationKey, lang)}>
+              <span className="tabular-nums">
+                <span className="text-text-primary">{formatTemp(d.max)}</span> / {formatTemp(d.min)}
+                {d.precipitation !== null && (
+                  <span className="block text-[13px]">
+                    {t("weather.rainChance", lang)} {Math.round(d.precipitation)}%
+                  </span>
+                )}
+              </span>
+            </Row>
+          );
+        })}
+      </Card>
+      {weather.partial && <p className="mt-2 mx-5 text-[13px] text-text-secondary">{t("weather.partial", lang)}</p>}
     </>
   );
 }

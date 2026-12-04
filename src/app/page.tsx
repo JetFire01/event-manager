@@ -53,6 +53,7 @@ interface EventData {
   description: string | null;
   startDate: string | null;
   createdAt: string;
+  archivedAt: string | null;
   _count: { participants: number };
 }
 
@@ -216,6 +217,48 @@ export default function HomePage() {
   // У админа четыре вкладки — на телефоне обычный размер не помещается.
   const tabSize = user.isAdmin ? "px-2 text-xs sm:px-4 sm:text-sm" : "px-4 text-sm";
 
+
+  // Карточка тусовки в списке. Тусовки в архиве — отдельной сворачиваемой группой ниже.
+  const eventCard = (event: EventData) => (
+    <Card
+      key={event.id}
+      className="cursor-pointer hover:shadow-[var(--shadow-apple-lg)] transition-shadow duration-200 relative group"
+    >
+      <div onClick={() => handleEventClick(event.id)}>
+        <CardTitle className={event.createdBy === user.userId ? "pr-16" : ""}>
+          {event.title}
+        </CardTitle>
+        {event.description && (
+          <CardDescription>{event.description}</CardDescription>
+        )}
+        <div className="flex items-center gap-2 mt-3 flex-wrap">
+          {event.code && (
+            <Badge variant="default">
+              № {event.code}
+              {event.hasPassword ? " 🔒" : ""}
+            </Badge>
+          )}
+          <Badge variant="accent">
+            {event._count.participants} {t("event.participants", lang)}
+          </Badge>
+        </div>
+      </div>
+      {/* Удалить может только создатель. На тач-экранах нет наведения — кнопка видна всегда. */}
+      {event.createdBy === user.userId && (
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            setDeleteEventId(event.id);
+            setDeleteError("");
+          }}
+          className="absolute top-3 right-3 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity text-xs text-destructive hover:underline px-2 py-1"
+        >
+          {t("event.delete", lang)}
+        </button>
+      )}
+    </Card>
+  );
+
   return (
     <div className="flex-1">
       <header className="sticky top-0 z-30 bg-surface/80 backdrop-blur-xl border-b border-border-light">
@@ -316,47 +359,21 @@ export default function HomePage() {
                 </div>
               </div>
             ) : (
-              <div className="grid gap-4 sm:grid-cols-2">
-                {events.map((event) => (
-                  <Card
-                    key={event.id}
-                    className="cursor-pointer hover:shadow-[var(--shadow-apple-lg)] transition-shadow duration-200 relative group"
-                  >
-                    <div onClick={() => handleEventClick(event.id)}>
-                      <CardTitle className={event.createdBy === user.userId ? "pr-16" : ""}>
-                        {event.title}
-                      </CardTitle>
-                      {event.description && (
-                        <CardDescription>{event.description}</CardDescription>
-                      )}
-                      <div className="flex items-center gap-2 mt-3 flex-wrap">
-                        {event.code && (
-                          <Badge variant="default">
-                            № {event.code}
-                            {event.hasPassword ? " 🔒" : ""}
-                          </Badge>
-                        )}
-                        <Badge variant="accent">
-                          {event._count.participants} {t("event.participants", lang)}
-                        </Badge>
-                      </div>
+              <>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {events.filter((e) => !e.archivedAt).map(eventCard)}
+                </div>
+                {events.some((e) => e.archivedAt) && (
+                  <details className="mt-8">
+                    <summary className="cursor-pointer text-[15px] text-text-secondary select-none">
+                      {t("event.archive", lang)} · {events.filter((e) => e.archivedAt).length}
+                    </summary>
+                    <div className="grid gap-4 sm:grid-cols-2 mt-4 opacity-80">
+                      {events.filter((e) => e.archivedAt).map(eventCard)}
                     </div>
-                    {/* Удалить может только создатель. На тач-экранах нет наведения — кнопка видна всегда. */}
-                    {event.createdBy === user.userId && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDeleteEventId(event.id);
-                          setDeleteError("");
-                        }}
-                        className="absolute top-3 right-3 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity text-xs text-destructive hover:underline px-2 py-1"
-                      >
-                        {t("event.delete", lang)}
-                      </button>
-                    )}
-                  </Card>
-                ))}
-              </div>
+                  </details>
+                )}
+              </>
             )}
           </>
         )}

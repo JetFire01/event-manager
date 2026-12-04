@@ -1,3 +1,4 @@
+import { NextResponse } from "next/server";
 import { randomBytes, randomInt, scrypt, timingSafeEqual } from "crypto";
 import { promisify } from "util";
 import { prisma } from "@/lib/db";
@@ -81,4 +82,12 @@ export async function isParticipant(eventId: string, userId: string): Promise<bo
     select: { id: true },
   });
   return !!p;
+}
+
+// Тусовка в архиве — только чтение (кроме переводов). Возвращает готовый ответ 409.
+export const ARCHIVED_ERROR = "Тусовка в архиве — изменить ничего нельзя";
+
+export async function rejectIfArchived(eventId: string): Promise<NextResponse | null> {
+  const event = await prisma.event.findUnique({ where: { id: eventId }, select: { archivedAt: true } });
+  return event?.archivedAt ? NextResponse.json({ error: ARCHIVED_ERROR, archived: true }, { status: 409 }) : null;
 }

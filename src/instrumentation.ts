@@ -10,5 +10,8 @@ export async function register() {
 
     const { startBackups } = await import("@/lib/backup");
     startBackups();
+
+    const { startLifecycle } = await import("@/lib/lifecycle-jobs");
+    startLifecycle();
   }
 }

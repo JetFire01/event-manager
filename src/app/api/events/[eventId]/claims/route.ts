@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { touchEvent } from "@/lib/activity";
 import { getCurrentUser } from "@/lib/auth";
-import { isParticipant } from "@/lib/event-access";
+import { isParticipant, rejectIfArchived } from "@/lib/event-access";
 import { claimLimit } from "@/lib/seats";
 
 export async function POST(
@@ -17,6 +17,8 @@ export async function POST(
   if (!(await isParticipant(eventId, user.userId))) {
     return NextResponse.json({ error: "Нет доступа к этому ивенту" }, { status: 403 });
   }
+  const archived = await rejectIfArchived(eventId);
+  if (archived) return archived;
 
   const body = await request.json();
   const { blockItemId, claimType, data } = body;
@@ -84,6 +86,8 @@ export async function DELETE(
   if (!(await isParticipant(eventId, user.userId))) {
     return NextResponse.json({ error: "Нет доступа к этому ивенту" }, { status: 403 });
   }
+  const archived = await rejectIfArchived(eventId);
+  if (archived) return archived;
 
   const { searchParams } = new URL(request.url);
   const claimId = searchParams.get("claimId");

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
-import { hashPassword, validatePassword } from "@/lib/event-access";
+import { hashPassword, rejectIfArchived, validatePassword } from "@/lib/event-access";
 
 // Настройки доступа к ивенту: сделать открытым или задать/сменить пароль.
 // Body: { open: true } | { password: "..." }. Только создатель ивента.
@@ -28,6 +28,8 @@ export async function PUT(
       { status: 403 }
     );
   }
+  const archived = await rejectIfArchived(eventId);
+  if (archived) return archived;
 
   const body = await request.json().catch(() => ({}));
   let passwordHash: string | null;

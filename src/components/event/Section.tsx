@@ -2,6 +2,7 @@
 
 import { ReactNode } from "react";
 import { t, useLang } from "@/lib/i18n";
+import { useEventDetails } from "./EventContext";
 
 // Общие кирпичики страниц вкладки «Событие» — по макету docs/specs/event-page.
 
@@ -25,6 +26,9 @@ export function SectionHeader({
   addLabel?: string;
 }) {
   const { lang } = useLang();
+  // Тусовка в архиве — только чтение: кнопки «Изменить» нет.
+  const { event } = useEventDetails();
+  if (event?.archivedAt) onEdit = undefined;
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">

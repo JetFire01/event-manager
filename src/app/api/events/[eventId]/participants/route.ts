@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { removeParticipant } from "@/lib/participants";
+import { rejectIfArchived } from "@/lib/event-access";
 
 export async function POST(
   _request: NextRequest,
@@ -72,6 +73,8 @@ export async function DELETE(
   if (event.createdBy !== user.userId) {
     return NextResponse.json({ error: "Убирать участников может только организатор" }, { status: 403 });
   }
+  const archived = await rejectIfArchived(eventId);
+  if (archived) return archived;
 
   const userId = request.nextUrl.searchParams.get("userId") ?? "";
   const result = await removeParticipant(eventId, userId);

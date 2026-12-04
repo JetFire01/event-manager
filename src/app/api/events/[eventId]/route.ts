@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
-import { isParticipant } from "@/lib/event-access";
+import { isParticipant, rejectIfArchived } from "@/lib/event-access";
 import { eventLastActivity } from "@/lib/activity";
 
 export async function GET(
@@ -87,6 +87,18 @@ export async function PATCH(
   }
 
   const body = await request.json();
+
+  // Вернуть из архива может только организатор; после этого тусовка сама туда не уходит.
+  if (body.archived === false) {
+    const current = await prisma.event.findUnique({ where: { id: eventId }, select: { createdBy: true } });
+    if (current?.createdBy !== user.userId) {
+      return NextResponse.json({ error: "Вернуть из архива может только организатор" }, { status: 403 });
+    }
+    await prisma.event.update({ where: { id: eventId }, data: { archivedAt: null, keepActive: true } });
+    return NextResponse.json({ ok: true });
+  }
+  const archived = await rejectIfArchived(eventId);
+  if (archived) return archived;
 
   if (body.numDays !== undefined) {
     const n = Number(body.numDays);
