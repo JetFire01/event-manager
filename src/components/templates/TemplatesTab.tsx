@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { t, useLang, type TranslationKey } from "@/lib/i18n";
 import { activitySummary, lodgingSummary, lowerFirst, transportSummary } from "@/lib/template-summary";
+import { dishUnitLabel } from "@/lib/dish-units";
 import { DishEditorModal, TemplateEditorModal } from "./EventDishSheets";
 import { ActivitySheet, LodgingSheet, TransportSheet } from "./DirectorySheets";
 import {
@@ -101,7 +102,7 @@ export function TemplatesTab() {
           id: x.id,
           name: x.name,
           subtitle: parseList<FoodNormProduct>(x.ingredients)
-            .map((p) => [lowerFirst(p.product), p.quantity, p.unit].filter(Boolean).join(" "))
+            .map((p) => [lowerFirst(p.product), p.quantity, p.quantity && dishUnitLabel(p.unit, lang)].filter(Boolean).join(" "))
             .join(" · "),
           edit: () => setOpen({ tab, item: x }),
         }));

@@ -330,14 +330,25 @@ describe("шаблоны", () => {
       await s.fill(s.hinted("Например: Плов"), "Плов");
       await s.fill(s.hinted("Продукт"), "Рис");
       await s.fill(s.hinted("Кол-во"), "100");
-      assert.deepEqual(await s.values(`${modal} input[aria-label="Единица"]`), ["г"]);
+      // Единица — кнопками г / шт / мл, по умолчанию граммы.
+      const units = () =>
+        s.page.$$eval(`${modal} [role=group][aria-label="Единица"]`, (groups) =>
+          groups.map((g) => g.querySelector("[aria-pressed=true]")?.textContent ?? "")
+        );
+      assert.deepEqual(
+        await s.page.$$eval(`${modal} [role=group][aria-label="Единица"] button`, (list) => list.map((b) => b.textContent)),
+        ["г", "шт", "мл"]
+      );
+      assert.deepEqual(await units(), ["г"]);
       await s.press("Добавить продукт");
       await s.fill(nth("Продукт", 2), "Говядина");
       await s.fill(nth("Кол-во", 2), "120");
+      await s.click(`::-p-xpath((//*[@role="group"][@aria-label="Единица"])[2]//button[normalize-space()="шт"])`);
+      assert.deepEqual(await units(), ["г", "шт"]);
       await s.press("Добавить продукт"); // пустая строка не сохранится
       await save(s);
       await closed(s);
-      await s.waitForText("Блюда · 1 · количество на одного человека", "рис 100 г · говядина 120 г");
+      await s.waitForText("Блюда · 1 · количество на одного человека", "рис 100 г · говядина 120 шт");
 
       // Дубль не сохраняется, окно остаётся открытым с ошибкой.
       await s.press("Добавить");
@@ -349,12 +360,14 @@ describe("шаблоны", () => {
 
       await s.press("Изменить", "Плов");
       await s.waitForText("Изменить блюдо");
-      assert.deepEqual(await s.values(`${modal} input`), ["Плов", "Рис", "100", "г", "Говядина", "120", "г"]);
+      assert.deepEqual(await s.values(`${modal} input`), ["Плов", "Рис", "100", "Говядина", "120"]);
+      assert.deepEqual(await units(), ["г", "шт"]);
+      await s.click(`::-p-xpath((//*[@role="group"][@aria-label="Единица"])[2]//button[normalize-space()="мл"])`);
       await s.fill(s.hinted("Например: Плов"), "Плов узбекский");
       await s.press("Убрать"); // первая строка — рис
       await save(s);
       await closed(s);
-      await s.waitForText("Плов узбекский", "говядина 120 г");
+      await s.waitForText("Плов узбекский", "говядина 120 мл");
       assert.ok(!(await s.sees("рис 100 г")));
 
       await s.press("Удалить", "Плов узбекский");

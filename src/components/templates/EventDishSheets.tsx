@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { t, useLang } from "@/lib/i18n";
+import { t, useLang, type Lang } from "@/lib/i18n";
 import { Segmented } from "@/components/ui/Segmented";
 import { Sheet, SheetGroup, SheetRow } from "@/components/ui/Sheet";
 import { NameField, rowInput } from "./fields";
+import { DISH_UNITS, dishUnitLabel } from "@/lib/dish-units";
 import {
   parseList,
   saveTo,
@@ -13,6 +14,14 @@ import {
   type FoodNormProduct,
   type TemplateData,
 } from "./data";
+
+// Единицы продукта — кнопками. Старая единица не из списка (введённая раньше текстом)
+// остаётся последней кнопкой, чтобы правка блюда её не теряла.
+function unitOptions(current: string, lang: Lang) {
+  const units: string[] = [...DISH_UNITS];
+  if (current && !units.includes(current)) units.push(current);
+  return units.map((value) => ({ value, label: dishUnitLabel(value, lang) }));
+}
 
 // Окна шаблона события и блюда — без изменений, только перенесены из page.tsx.
 
@@ -140,7 +149,7 @@ export function DishEditorModal({
   const emptyRow = (): FoodNormProduct => ({
     product: "",
     quantity: "",
-    unit: t("dishes.unitDefault", lang),
+    unit: DISH_UNITS[0],
   });
   const [name, setName] = useState(dish?.name ?? "");
   const [rows, setRows] = useState<FoodNormProduct[]>(() =>
@@ -190,12 +199,12 @@ export function DishEditorModal({
 
       <SheetGroup label={t("dishes.ingredients", lang)}>
         {rows.map((row, idx) => (
-          <SheetRow key={idx} className="flex items-center gap-3">
+          <SheetRow key={idx} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1">
             <input
               value={row.product}
               onChange={(e) => updateRow(idx, { product: e.target.value })}
               placeholder={t("dishes.productPlaceholder", lang)}
-              className={`${rowInput} flex-1`}
+              className={`${rowInput} flex-1 basis-40`}
             />
             <input
               value={row.quantity}
@@ -204,19 +213,23 @@ export function DishEditorModal({
               inputMode="decimal"
               className={`${rowInput} w-14 text-right`}
             />
-            <input
-              value={row.unit}
-              onChange={(e) => updateRow(idx, { unit: e.target.value })}
-              aria-label={t("dishes.unit", lang)}
-              className={`${rowInput} w-10 text-text-secondary`}
-            />
-            <button
-              type="button"
-              onClick={() => setRows((prev) => prev.filter((_, i) => i !== idx))}
-              className="shrink-0 text-[15px] text-destructive hover:opacity-70"
-            >
-              {t("dishes.remove", lang)}
-            </button>
+            {/* На узком экране единицы и «Убрать» уходят на вторую строку. */}
+            <div className="flex flex-1 basis-full sm:basis-auto sm:flex-none items-center justify-between gap-3 pb-1.5 sm:pb-0">
+              <Segmented
+                size="sm"
+                label={t("dishes.unit", lang)}
+                value={row.unit}
+                onChange={(unit) => updateRow(idx, { unit })}
+                options={unitOptions(row.unit, lang)}
+              />
+              <button
+                type="button"
+                onClick={() => setRows((prev) => prev.filter((_, i) => i !== idx))}
+                className="shrink-0 text-[15px] text-destructive hover:opacity-70"
+              >
+                {t("dishes.remove", lang)}
+              </button>
+            </div>
           </SheetRow>
         ))}
         <SheetRow>

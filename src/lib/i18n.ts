@@ -109,7 +109,6 @@ const translations = {
   "dishes.ingredients": { ru: "Продукты на одного человека", en: "Ingredients per person" },
   "dishes.productPlaceholder": { ru: "Продукт", en: "Product" },
   "dishes.qtyPlaceholder": { ru: "Кол-во", en: "Qty" },
-  "dishes.unitDefault": { ru: "г", en: "g" },
   "dishes.unit": { ru: "Единица", en: "Unit" },
   "dishes.addProduct": { ru: "Добавить продукт", en: "Add product" },
   "dishes.remove": { ru: "Убрать", en: "Remove" },
