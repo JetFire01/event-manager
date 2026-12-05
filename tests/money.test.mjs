@@ -169,6 +169,19 @@ describe("алкоголь", () => {
     );
     assert.deepEqual(column(r, "alcohol"), { [A]: 55, [B]: 15, [V]: 0 });
   });
+
+  // «Пью / Не пью» в «Еде и покупках» пишет тот же ответ; количество, единица и объём на деньги
+  // не влияют.
+  test("количество и «Пью / Не пью» из раздела делят так же", () => {
+    const wine = item("Вино", { cost: 60, buyerUserId: V, quantity: 6, unit: "bottle", volumeL: 0.75, source: "Coop" });
+    const beer = item("Пиво", { cost: 30, buyerUserId: V, quantity: 10, unit: "liter" });
+    const r = calc(
+      [drinks(A, "only", ["Пиво", "Вино"]), drinks(B, "only", []), drinks(V, "only", ["Пиво"])],
+      [block("alcohol", [wine, beer])]
+    );
+    assert.deepEqual(column(r, "alcohol"), { [A]: 75, [B]: 0, [V]: 15 });
+    assertBalanced(r);
+  });
 });
 
 test("пиротехника и плёнка — между теми, кто участвует", () => {

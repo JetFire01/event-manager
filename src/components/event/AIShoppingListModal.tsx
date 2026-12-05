@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { useLang, t, serverError } from "@/lib/i18n";
+import { purchaseQuantityData } from "@/lib/quantity";
 
 // Окно «ИИ-список покупок»: предлагает список по меню, после одобрения добавляет его в «Еду».
 interface AIShoppingItem {
@@ -128,7 +129,7 @@ export function AIShoppingListModal({
           body: JSON.stringify({
             name: it.name.trim(),
             data: {
-              quantity: it.quantity || undefined,
+              ...purchaseQuantityData(it.quantity), // «2 кг» → 2 и «kg»
               notes: it.notes || undefined,
             },
           }),

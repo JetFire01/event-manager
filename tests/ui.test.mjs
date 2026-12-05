@@ -30,6 +30,15 @@ async function trip(title) {
   return { ...event, page: `/event/${event.id}` };
 }
 
+// Тусовка владельца, в которой уже есть Аня: лимит присоединений Гоши (15 за 15 минут) к
+// поздним тестам уже выбран.
+async function annaTrip(title, data = {}) {
+  const event = await createEvent(owner, { title, ...data });
+  assert.equal((await anna.post("/api/events/join", { code: event.code })).status, 201);
+  await visited(event, owner, anna);
+  return { ...event, page: `/event/${event.id}` };
+}
+
 describe("вход", () => {
   test("через Telegram и выход", () =>
     withScreen({}, async (s) => {
@@ -494,13 +503,6 @@ describe("опросник", () => {
 });
 
 describe("ответы после опросника", () => {
-  // Здесь присоединяется Аня: лимит присоединений Гоши (15 за 15 минут) уже выбран.
-  async function annaTrip(title) {
-    const event = await createEvent(owner, { title });
-    assert.equal((await anna.post("/api/events/join", { code: event.code })).status, 201);
-    await visited(event, owner, anna);
-    return { ...event, page: `/event/${event.id}` };
-  }
   const pressed = (s, label) => s.page.$eval(s.control(label), (b) => b.getAttribute("aria-pressed"));
   const annaIn = async (event) =>
     (await owner.get(event.url)).json.participants.find((p) => p.user.nickname === "Аня");
@@ -582,6 +584,120 @@ describe("ответы после опросника", () => {
         const r = (await annaIn(event)).surveyResponses.find((x) => x.blockId === transport);
         return JSON.parse(r.response).mode === "passenger";
       });
+    });
+  });
+});
+
+describe("еда и покупки", () => {
+  const DATE_PLACE = { datePlace: { startDate: "2027-07-06", startTime: "", endDate: "2027-07-07", endTime: "", place: "" } };
+  const blockOf = async (event, type) => (await owner.get(event.url)).json.blocks.find((b) => b.type === type);
+  const names = async (event, type) => (await blockOf(event, type)).items.map((i) => i.name);
+
+  test("кнопки просмотра и режима изменения, блюдо удаляет любой", async () => {
+    const event = await annaTrip("Меню на всех", DATE_PLACE);
+    const menu = (await blockOf(event, "menu")).id;
+    await addItem(owner, event, menu, "Плов", { dayIndex: 0, meal: "dinner" });
+    await addItem(owner, event, (await blockOf(event, "food")).id, "Хлеб");
+    await withScreen({ client: anna }, async (s) => {
+      s.page.on("dialog", (d) => d.accept());
+      await s.open(`${event.page}/food`);
+      await s.waitForText("Плов", "Сгенерировать список", "Хлеб");
+      for (const hidden of ["Импорт", "Экспорт", "Удалить", "Готово"]) assert.ok(!(await s.has(hidden)), hidden);
+      assert.ok(await s.has("Куплю"));
+      // Блюдо в просмотре — просто текст.
+      assert.ok(!(await s.has("Плов")));
+
+      await s.press("Изменить", "Алкоголь");
+      await s.waitForText("Режим редактирования", "Импорт", "Экспорт");
+      assert.ok(!(await s.has("Изменить")));
+      assert.ok(!(await s.has("Куплю")), "в режиме изменения статусов нет");
+      await s.press("Плов");
+      await s.waitForText("Настройки блюда", "Когда");
+      await s.press("Удалить блюдо");
+      await s.waitForNoText("Плов");
+      assert.deepEqual(await names(event, "menu"), []);
+
+      await s.press("Удалить", "Хлеб");
+      await s.waitForNoText("Хлеб");
+      assert.deepEqual(await names(event, "food"), []);
+      await s.press("Готово");
+      await s.waitForNoText("Режим редактирования");
+      await s.waitForText("Изменить");
+    });
+  });
+
+  test("новый алкоголь: бутылки с объёмом, «Пью» и «Не пью»", async () => {
+    const event = await annaTrip("Напитки");
+    const annaId = (await anna.me()).userId;
+    await withScreen({ client: anna }, async (s) => {
+      await s.open(`${event.page}/food`);
+      await s.waitForText("Алкоголь");
+      await s.press("Изменить", "Алкоголь");
+      await s.press("Добавить", "Алкоголь");
+      await s.waitForText("Новый алкоголь", "Объём 1 бутылки / банки");
+      // Литры — объём бутылки не нужен.
+      await s.press("л");
+      await s.waitForNoText("Объём 1 бутылки / банки");
+      await s.press("бут");
+      await s.fill('[aria-label="Название"]', "Вино");
+      await s.fill('[aria-label="Количество"]', "6");
+      await s.fill('[aria-label="Объём 1 бутылки / банки"]', "0,75");
+      await s.fill('[aria-label="Цена"]', "60");
+      await s.press("Добавить", "Новый алкоголь");
+      await s.waitForText("6 бутылок по 0,75 л");
+      const block = await blockOf(event, "alcohol");
+      assert.deepEqual(JSON.parse(block.items[0].data), { quantity: 6, unit: "bottle", volumeL: 0.75, cost: 60 });
+
+      await s.press("Готово");
+      const answer = async () => {
+        const me = (await owner.get(event.url)).json.participants.find((p) => p.user.id === annaId);
+        const r = me.surveyResponses.find((x) => x.blockId === block.id);
+        return r && JSON.parse(r.response);
+      };
+      const pressed = (label) => s.page.$eval(s.control(label), (b) => b.getAttribute("aria-pressed"));
+      await s.press("Пью");
+      await waitFor("пью вино", async () => (await answer())?.types?.includes("Вино"));
+      assert.deepEqual(await answer(), { preference: "only", types: ["Вино"] });
+      await waitFor("кнопка «Пью» нажата", async () => (await pressed("Пью")) === "true");
+      await s.press("Не пью");
+      await waitFor("не пью", async () => (await answer()).types.length === 0);
+      await waitFor("кнопка «Не пью» нажата", async () => (await pressed("Не пью")) === "true");
+    });
+  });
+
+  test("строки перетаскиваются за ☰ и стрелками, порядок общий", async () => {
+    const event = await annaTrip("Порядок покупок");
+    const food = (await blockOf(event, "food")).id;
+    for (const name of ["Мясо", "Хлеб", "Рис"]) await addItem(owner, event, food, name);
+    const order = async (s) =>
+      s.page.$$eval('[aria-label^="Перетащить"]', (list) => list.map((b) => b.getAttribute("aria-label")));
+    await withScreen({ client: anna }, async (s) => {
+      await s.open(`${event.page}/food`);
+      await s.waitForText("Рис");
+      await s.press("Изменить", "Алкоголь");
+      // Мышью: «Рис» наверх.
+      const handle = '[aria-label="Перетащить «Рис»"]';
+      const from = await s.rect(handle);
+      const top = await s.rect('[aria-label="Перетащить «Мясо»"]');
+      const x = (from.left + from.right) / 2;
+      await s.page.mouse.move(x, (from.top + from.bottom) / 2);
+      await s.page.mouse.down();
+      for (let y = from.top; y > top.top - 20; y -= 10) await s.page.mouse.move(x, y);
+      await s.page.mouse.up();
+      await waitFor("новый порядок", async () => (await names(event, "food")).join() === "Рис,Мясо,Хлеб");
+      // Стрелкой: «Мясо» вниз.
+      await s.page.focus('[aria-label="Перетащить «Мясо»"]');
+      await s.page.keyboard.press("ArrowDown");
+      await waitFor("порядок со стрелки", async () => (await names(event, "food")).join() === "Рис,Хлеб,Мясо");
+    });
+    // У владельца тот же порядок.
+    await withScreen({ client: owner }, async (s) => {
+      await s.open(`${event.page}/food`);
+      await s.waitForText("Мясо");
+      await s.press("Изменить", "Алкоголь");
+      await waitFor("порядок на экране", async () =>
+        (await order(s)).join() === ["Рис", "Хлеб", "Мясо"].map((n) => `Перетащить «${n}»`).join()
+      );
     });
   });
 });

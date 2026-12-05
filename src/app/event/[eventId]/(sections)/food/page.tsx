@@ -1,21 +1,33 @@
 "use client";
 
-import { useState } from "react";
+import { ReactNode, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { EventParticipant, useEventDetails } from "@/components/event/EventContext";
-import { Card, EditRow, EmptyCard, ErrorText, GroupLabel, SectionHeader } from "@/components/event/Section";
+import { Card, EmptyCard, ErrorText, SectionHeader } from "@/components/event/Section";
 import { FieldRow, PersonField, TextAreaField, TextField, ToggleField } from "@/components/event/Fields";
 import { useItemActions } from "@/components/event/useItemActions";
+import { SortableList } from "@/components/event/Sortable";
 import { AIShoppingListModal } from "@/components/event/AIShoppingListModal";
 import { Sheet, SheetGroup, SheetRow } from "@/components/ui/Sheet";
+import { Segmented } from "@/components/ui/Segmented";
 import { t, useLang, serverError } from "@/lib/i18n";
 import { Meal } from "@/lib/blocks";
 import { mealLabel } from "@/components/MenuBlock";
 import { formatAmount, formatDateRange } from "@/lib/overview";
-import { buildMenu, Dish, MEALS, MenuDay, Purchase, purchases } from "@/lib/food";
-import { eventApi } from "@/lib/event-api";
+import { buildMenu, Dish, Drink, drinkList, MEALS, MenuDay, Purchase, purchases } from "@/lib/food";
+import { setDrinks } from "@/lib/alcohol";
+import { eventApi, parseJson, saveMyResponse } from "@/lib/event-api";
 import { copyText } from "@/lib/clipboard";
 import { compact, numText, payerId, str, toNumber, withPayer } from "@/lib/items";
+import {
+  type AlcoholUnit,
+  formatNumber,
+  parseNumber,
+  parsePurchaseQuantity,
+  purchaseQuantityData,
+  type PurchaseUnit,
+  unitLabel,
+} from "@/lib/quantity";
 
 type Lang = "ru" | "en";
 
@@ -28,6 +40,8 @@ const weekday = (date: string, lang: Lang) => {
 
 type DishSheetState = { day: MenuDay; meal: Meal; dish?: Dish };
 
+// Страница «Еда и покупки»: меню, алкоголь, список покупок. Один режим изменения на всю
+// страницу — его включает «Изменить» над любым блоком. Права у всех участников одинаковые.
 export default function FoodPage() {
   const { lang } = useLang();
   const { user } = useAuth();
@@ -35,6 +49,7 @@ export default function FoodPage() {
   const [editing, setEditing] = useState(false);
   const [dishSheet, setDishSheet] = useState<DishSheetState | null>(null);
   const [purchaseSheet, setPurchaseSheet] = useState<{ purchase?: Purchase } | null>(null);
+  const [drinkSheet, setDrinkSheet] = useState<{ drink?: Drink } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -43,20 +58,87 @@ export default function FoodPage() {
   if (!event || !user) return <SectionHeader title={title} />;
 
   const me = user.userId;
+  const canEdit = !event.archivedAt;
   const menuBlock = event.blocks.find((b) => b.type === "menu");
   const foodBlock = event.blocks.find((b) => b.type === "food");
+  const alcoholBlock = event.blocks.find((b) => b.type === "alcohol");
   const weeks = buildMenu(event);
-  const list = purchases(event);
+  const list = purchases(event, lang);
+  const drinks = drinkList(event, me, lang);
   const boughtCount = list.filter((p) => p.bought).length;
   const closeSheets = () => {
     setDishSheet(null);
     setPurchaseSheet(null);
+    setDrinkSheet(null);
     actions.setError("");
   };
-  const anySheet = dishSheet || purchaseSheet || importOpen;
+  const anySheet = dishSheet || purchaseSheet || drinkSheet || importOpen;
+  const startEditing = canEdit ? () => setEditing(true) : undefined;
+  const editLink = !editing && startEditing && (
+    <button type="button" onClick={startEditing} className="text-accent hover:opacity-70">
+      {t("section.edit", lang)}
+    </button>
+  );
 
   async function patchPurchase(p: Purchase, changes: Record<string, unknown>) {
-    await actions.run(() => eventApi.updateItem(event!.id, p.blockId, p.id, p.name, compact({ ...p.data, ...changes })));
+    await actions.run(() => eventApi.updateItem(event!.id, p.blockId, p.id, p.name, { ...p.data, ...changes }));
+  }
+
+  // Порядок строк сохраняется по блокам (обычно блок один).
+  async function reorder(rows: { id: string; blockId: string }[], ids: string[]) {
+    actions.setError("");
+    const blockOf = new Map(rows.map((r) => [r.id, r.blockId]));
+    for (const blockId of new Set(rows.map((r) => r.blockId))) {
+      const res = await eventApi.reorderItems(event!.id, blockId, ids.filter((id) => blockOf.get(id) === blockId));
+      if (!res.ok) {
+        actions.setError(serverError(res.error, lang) || t("section.error", lang));
+        await refresh();
+        return false;
+      }
+    }
+    await refresh();
+    return true;
+  }
+
+  // «Пью / Не пью» меняет мой ответ на вопрос про алкоголь из опросника.
+  async function setDrink(drink: Drink, value: boolean) {
+    actions.setError("");
+    const names = event!.blocks.find((b) => b.id === drink.blockId)?.items.map((i) => i.name) ?? [];
+    const mine = event!.participants
+      .find((p) => p.user.id === me)
+      ?.surveyResponses.find((r) => r.blockId === drink.blockId);
+    let res = await saveMyResponse(
+      event!.id,
+      drink.blockId,
+      setDrinks(mine ? parseJson(mine.response) : undefined, names, drink.name, value),
+      mine?.version ?? 0
+    );
+    // Ответ успели изменить в другом окне — применяем нажатие к свежему ответу.
+    if (!res.ok && res.current) {
+      res = await saveMyResponse(
+        event!.id,
+        drink.blockId,
+        setDrinks(res.current.response, names, drink.name, value),
+        res.current.version
+      );
+    }
+    if (!res.ok) actions.setError(serverError(res.error, lang) || t("section.error", lang));
+    await refresh();
+  }
+
+  async function saveDrink(drink: Drink | undefined, name: string, data: Record<string, unknown>) {
+    let blockId = drink?.blockId ?? alcoholBlock?.id;
+    // Блок «Алкоголь» есть у каждой тусовки (миграция 20261205210000_alcohol_block). Если его
+    // всё же нет (база, обновлённая через db push), — создаём при первом добавлении.
+    if (!blockId) {
+      const created = await eventApi.addBlock(event!.id, "alcohol", t("blockTitle.alcohol", "ru"));
+      if (!created.ok) {
+        actions.setError(serverError(created.error, lang) || t("section.error", lang));
+        return;
+      }
+      blockId = created.data.id;
+    }
+    if (await actions.save(blockId, drink?.id, name, data)) setDrinkSheet(null);
   }
 
   async function exportList() {
@@ -69,22 +151,14 @@ export default function FoodPage() {
   }
 
   const range = weeks.length ? formatDateRange(weeks[0].start, weeks[weeks.length - 1].end, lang) : "";
+  const nobody = t("section.nobody", lang).toLowerCase();
 
   return (
     <>
-      {editing ? (
-        <SectionHeader
-          title={title}
-          editing
-          onAdd={foodBlock ? () => setPurchaseSheet({}) : undefined}
-          onDone={() => setEditing(false)}
-        />
-      ) : (
-        <SectionHeader title={title} onEdit={() => setEditing(true)} />
-      )}
+      <SectionHeader title={title} editing={editing} onDone={() => setEditing(false)} />
       {!anySheet && actions.error && <ErrorText>{actions.error}</ErrorText>}
 
-      <GroupLabel>{[t("food.menu", lang), range].filter(Boolean).join(" · ")}</GroupLabel>
+      <BlockHeader label={[t("food.menu", lang), range].filter(Boolean).join(" · ")}>{editLink}</BlockHeader>
       {weeks.length === 0 ? (
         <EmptyCard>{t("food.noDates", lang)}</EmptyCard>
       ) : (
@@ -135,76 +209,176 @@ export default function FoodPage() {
         </Card>
       )}
 
-      <div className="mt-4 mx-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <span className="text-[13px] text-text-secondary">
-          {t("food.shopping", lang)}
-          {list.length > 0 && ` · ${t("food.boughtOf", lang).replace("{n}", String(boughtCount)).replace("{total}", String(list.length))}`}
-          {copied && <span className="ml-2 text-positive">{t("admin.copied", lang)}</span>}
-        </span>
-        <span className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[15px]">
+      <BlockHeader label={`${t("food.alcohol", lang)}${drinks.length ? ` · ${drinks.length}` : ""}`}>
+        {editLink}
+        {editing && (
           <button
             type="button"
-            onClick={() => setAiOpen(true)}
-            disabled={!menuBlock?.items.length}
-            title={!menuBlock?.items.length ? t("food.generateHint", lang) : undefined}
-            className="px-3.5 py-1 rounded-full bg-accent text-white text-[13px] font-semibold disabled:opacity-40"
+            onClick={() => {
+              actions.setError("");
+              setDrinkSheet({});
+            }}
+            className="text-accent font-semibold hover:opacity-70"
           >
-            {t("food.generate", lang)}
+            {t("section.add", lang)}
           </button>
-          {foodBlock && (
-            <>
-              <button type="button" onClick={() => setImportOpen(true)} className="text-accent">
-                {t("admin.import", lang)}
-              </button>
-              <button type="button" onClick={exportList} disabled={!list.length} className="text-accent disabled:opacity-40">
-                {t("food.export", lang)}
-              </button>
-              <button type="button" onClick={() => setPurchaseSheet({})} className="text-accent font-semibold">
-                {t("section.add", lang)}
-              </button>
-            </>
-          )}
-        </span>
-      </div>
-
-      {list.length === 0 ? (
-        <EmptyCard>{t("food.emptyShopping", lang)}</EmptyCard>
+        )}
+      </BlockHeader>
+      {drinks.length === 0 ? (
+        <EmptyCard>{t("food.noAlcohol", lang)}</EmptyCard>
       ) : editing ? (
-        <Card className="mt-2">
-          {list.map((p) => (
-            <EditRow
-              key={p.id}
-              label={p.name}
-              sub={purchaseSummary(p, lang)}
-              onEdit={() => {
-                actions.setError("");
-                setPurchaseSheet({ purchase: p });
-              }}
-              onDelete={() => actions.remove(p.blockId, p.id, p.name)}
-            />
-          ))}
+        <Card>
+          <SortableList
+            items={drinks}
+            onReorder={(ids) => reorder(drinks, ids)}
+            handleLabel={(d) => t("food.dragHandle", lang).replace("{name}", d.name)}
+            renderRow={(d, handle, index) => (
+              <EditableRow
+                index={index}
+                handle={handle}
+                label={d.name}
+                sub={drinkSummary(d, lang)}
+                onOpen={() => {
+                  actions.setError("");
+                  setDrinkSheet({ drink: d });
+                }}
+                middle={<Price cost={d.cost} />}
+                onDelete={() => actions.remove(d.blockId, d.id, d.name)}
+                lang={lang}
+              />
+            )}
+          />
         </Card>
       ) : (
         <Card>
-          <div className="hidden sm:grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto] gap-x-4 px-5 pt-3 pb-1 text-[12px] text-text-secondary">
+          {drinks.map((d) => (
+            <div
+              key={d.id}
+              className="ml-5 pr-5 py-[9px] border-t border-border-light first:border-t-0 flex flex-wrap items-center gap-x-4 gap-y-1.5"
+            >
+              <span className="min-w-0 flex-1 basis-[40%]">
+                <span className="block text-[15px] text-text-primary break-words">{d.name}</span>
+                {drinkSummary(d, lang) && (
+                  <span className="block text-[13px] text-text-secondary break-words">{drinkSummary(d, lang)}</span>
+                )}
+              </span>
+              <span className="ml-auto flex items-center gap-4">
+                <Price cost={d.cost} />
+                <Segmented
+                  size="sm"
+                  label={t("food.drinkLabel", lang).replace("{name}", d.name)}
+                  value={d.drinks === null ? "" : d.drinks ? "yes" : "no"}
+                  onChange={(v) => setDrink(d, v === "yes")}
+                  options={[
+                    { value: "yes", label: t("food.drink", lang) },
+                    { value: "no", label: t("food.noDrink", lang) },
+                  ]}
+                />
+              </span>
+            </div>
+          ))}
+        </Card>
+      )}
+
+      <BlockHeader
+        label={
+          <>
+            {t("food.shopping", lang)}
+            {list.length > 0 &&
+              ` · ${t("food.boughtOf", lang).replace("{n}", String(boughtCount)).replace("{total}", String(list.length))}`}
+            {copied && <span className="ml-2 text-positive">{t("admin.copied", lang)}</span>}
+          </>
+        }
+      >
+        <button
+          type="button"
+          onClick={() => setAiOpen(true)}
+          disabled={!menuBlock?.items.length}
+          title={!menuBlock?.items.length ? t("food.generateHint", lang) : undefined}
+          className="h-8 px-3.5 rounded-full bg-accent text-white text-[13px] font-semibold whitespace-nowrap disabled:opacity-40"
+        >
+          {t("food.generate", lang)}
+        </button>
+        {editLink}
+        {editing && foodBlock && (
+          <>
+            <button type="button" onClick={() => setImportOpen(true)} className="text-accent hover:opacity-70">
+              {t("admin.import", lang)}
+            </button>
+            <button
+              type="button"
+              onClick={exportList}
+              disabled={!list.length}
+              className="text-accent hover:opacity-70 disabled:opacity-40"
+            >
+              {t("food.export", lang)}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                actions.setError("");
+                setPurchaseSheet({});
+              }}
+              className="text-accent font-semibold hover:opacity-70"
+            >
+              {t("section.add", lang)}
+            </button>
+          </>
+        )}
+      </BlockHeader>
+
+      {list.length === 0 ? (
+        <EmptyCard>{t("food.emptyShopping", lang)}</EmptyCard>
+      ) : (
+        <Card>
+          <div
+            className={`hidden sm:grid px-5 pt-3 pb-1 text-[12px] text-text-secondary ${
+              editing ? `${PURCHASE_EDIT_GRID} gap-x-3.5` : `${PURCHASE_GRID} gap-x-4`
+            }`}
+          >
+            {editing && <span />}
             <span>{t("food.what", lang)}</span>
             <span>{t("food.whoBuys", lang)}</span>
-            <span />
+            {/* Невидимое «Удалить» держит ту же ширину, что у строк. */}
+            <span className={editing ? "invisible text-[15px]" : ""}>{editing && t("section.delete", lang)}</span>
           </div>
-          {list.map((p) => (
-            <PurchaseRow
-              key={p.id}
-              purchase={p}
-              me={me}
-              lang={lang}
-              onOpen={() => {
-                actions.setError("");
-                setPurchaseSheet({ purchase: p });
-              }}
-              onTake={() => patchPurchase(p, { buyerUserId: me, buyerName: user.nickname })}
-              onBought={() => patchPurchase(p, { bought: true })}
+          {editing ? (
+            <SortableList
+              items={list}
+              onReorder={(ids) => reorder(list, ids)}
+              handleLabel={(p) => t("food.dragHandle", lang).replace("{name}", p.name)}
+              renderRow={(p, handle, index) => (
+                <EditableRow
+                  index={index}
+                  handle={handle}
+                  label={p.name}
+                  sub={[p.quantity, p.notes, p.source].filter(Boolean).join(" · ")}
+                  mobileSub={p.buyer || nobody}
+                  onOpen={() => {
+                    actions.setError("");
+                    setPurchaseSheet({ purchase: p });
+                  }}
+                  middle={
+                    <span className="hidden sm:block text-[15px] text-text-secondary truncate">{p.buyer || nobody}</span>
+                  }
+                  wide
+                  onDelete={() => actions.remove(p.blockId, p.id, p.name)}
+                  lang={lang}
+                />
+              )}
             />
-          ))}
+          ) : (
+            list.map((p) => (
+              <PurchaseRow
+                key={p.id}
+                purchase={p}
+                me={me}
+                lang={lang}
+                onTake={() => patchPurchase(p, { buyerUserId: me, buyerName: user.nickname })}
+                onBought={() => patchPurchase(p, { bought: true })}
+              />
+            ))
+          )}
         </Card>
       )}
 
@@ -220,7 +394,6 @@ export default function FoodPage() {
             const merged = { ...(dishSheet.dish?.data ?? {}), ...data, dayIndex: dishSheet.day.index, meal: dishSheet.meal };
             if (await actions.save(menuBlock.id, dishSheet.dish?.id, name, compact(merged))) setDishSheet(null);
           }}
-          canDelete={!!dishSheet.dish && (event.createdBy === me || dishSheet.dish.data.suggestedByUserId === me)}
           onDelete={async () => {
             if (!dishSheet.dish) return;
             const res = await eventApi.deleteItem(event.id, menuBlock.id, dishSheet.dish.id);
@@ -231,6 +404,18 @@ export default function FoodPage() {
             await refresh();
             setDishSheet(null);
           }}
+        />
+      )}
+      {drinkSheet && (
+        <DrinkSheet
+          key={drinkSheet.drink?.id ?? "new"}
+          drink={drinkSheet.drink}
+          participants={event.participants}
+          lang={lang}
+          saving={actions.saving}
+          error={actions.error}
+          onClose={closeSheets}
+          onSave={(name, data) => saveDrink(drinkSheet.drink, name, data)}
         />
       )}
       {purchaseSheet && foodBlock && (
@@ -272,6 +457,92 @@ export default function FoodPage() {
   );
 }
 
+// Колонки списка покупок на широком экране: что, кто, статус (фиксированной ширины, чтобы
+// колонка «Кто покупает» шла ровно) или «Удалить».
+const PURCHASE_GRID = "sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_7.5rem]";
+const PURCHASE_EDIT_GRID = "sm:grid-cols-[18px_minmax(0,2fr)_minmax(0,1fr)_auto]";
+
+// Серая подпись блока слева и кнопки справа: «Меню · 6–26 июля      Изменить».
+function BlockHeader({ label, children }: { label: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="mt-3 mx-5 flex flex-wrap items-center gap-x-4 gap-y-2">
+      <h3 className="text-[13px] font-medium text-text-secondary">{label}</h3>
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-2 text-[15px]">{children}</div>
+    </div>
+  );
+}
+
+function Price({ cost }: { cost: number }) {
+  return (
+    <span
+      className={`min-w-[3.5rem] text-right text-[15px] tabular-nums ${cost ? "text-text-primary" : "text-text-tertiary"}`}
+    >
+      {cost ? formatAmount(cost) : "—"}
+    </span>
+  );
+}
+
+function drinkSummary(d: Drink, lang: Lang): string {
+  return [d.quantity, d.source, d.buyer ? `${t("food.whoBuys", lang).toLowerCase()}: ${d.buyer}` : ""]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+// Строка в режиме изменения: ☰, название (нажатие открывает правку), середина, «Удалить».
+function EditableRow({
+  index,
+  handle,
+  label,
+  sub,
+  mobileSub,
+  middle,
+  wide = false,
+  onOpen,
+  onDelete,
+  lang,
+}: {
+  index: number;
+  handle: ReactNode;
+  label: string;
+  sub: string;
+  mobileSub?: string;
+  middle: ReactNode;
+  wide?: boolean;
+  onOpen: () => void;
+  onDelete: () => void;
+  lang: Lang;
+}) {
+  return (
+    <div
+      className={`ml-5 pr-5 py-[9px] grid items-center gap-x-3.5 ${index > 0 ? "border-t border-border-light" : ""} ${
+        wide
+          ? `grid-cols-[18px_minmax(0,1fr)_auto] ${PURCHASE_EDIT_GRID}`
+          : "grid-cols-[18px_minmax(0,1fr)_auto_auto]"
+      }`}
+    >
+      {handle}
+      <button type="button" onClick={onOpen} className="min-w-0 text-left">
+        <span className="block text-[15px] text-text-primary break-words">{label}</span>
+        {(sub || mobileSub) && (
+          <span className="block text-[13px] text-text-secondary break-words">
+            {sub}
+            {mobileSub && (
+              <span className="sm:hidden">
+                {sub && " · "}
+                {mobileSub}
+              </span>
+            )}
+          </span>
+        )}
+      </button>
+      {middle}
+      <button type="button" onClick={onDelete} className="text-[15px] text-destructive hover:opacity-70">
+        {t("section.delete", lang)}
+      </button>
+    </div>
+  );
+}
+
 function MenuCell({
   day,
   meal,
@@ -300,56 +571,51 @@ function MenuCell({
         </button>
       </span>
     );
+  if (!editing)
+    return (
+      <span className="min-w-0 flex flex-col items-start">
+        {dishes.map((d) => (
+          <span key={d.id} title={d.notes || undefined} className="max-w-full text-[13px] sm:text-[15px] text-text-primary break-words">
+            {d.name}
+          </span>
+        ))}
+      </span>
+    );
   return (
-    <span className="min-w-0 flex flex-col items-start">
+    <span className="min-w-0 flex flex-col items-start gap-1">
       {dishes.map((d) => (
         <button
           key={d.id}
           type="button"
           onClick={() => onOpen(d)}
-          title={d.notes || undefined}
-          className="max-w-full text-left text-[13px] sm:text-[15px] text-text-primary break-words hover:text-accent"
+          title={t("food.dishSettings", lang)}
+          className="max-w-full px-2.5 py-1 rounded-lg bg-surface text-left text-[13px] sm:text-[15px] text-text-primary break-words hover:text-accent"
         >
           {d.name}
         </button>
       ))}
-      {editing && (
-        <button type="button" onClick={() => onOpen()} className="text-[13px] text-accent">
-          + {t("food.oneMore", lang)}
-        </button>
-      )}
+      <button type="button" onClick={() => onOpen()} className="text-[13px] text-accent">
+        + {t("food.oneMore", lang)}
+      </button>
     </span>
   );
-}
-
-function purchaseSummary(p: Purchase, lang: Lang): string {
-  return [
-    p.quantity,
-    p.source,
-    p.notes,
-    p.cost ? formatAmount(p.cost) : "",
-    p.buyer ? `${t("items.boughtBy", lang)} ${p.buyer}` : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
 }
 
 function PurchaseRow({
   purchase: p,
   me,
   lang,
-  onOpen,
   onTake,
   onBought,
 }: {
   purchase: Purchase;
   me: string;
   lang: Lang;
-  onOpen: () => void;
   onTake: () => void;
   onBought: () => void;
 }) {
   const pill = "px-3.5 py-1 rounded-full bg-accent-soft text-accent text-[13px] font-semibold";
+  const nobody = t("section.nobody", lang).toLowerCase();
   let status;
   if (p.bought) status = <span className="text-[13px] font-semibold text-positive">✓ {t("food.bought", lang)}</span>;
   else if (!p.buyer)
@@ -368,19 +634,21 @@ function PurchaseRow({
   const sub = [p.quantity, p.notes, p.source].filter(Boolean).join(" · ");
 
   return (
-    <div className="ml-5 pr-5 py-2 border-t border-border-light [&:nth-child(2)]:border-t-0 grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto] gap-x-4 items-center">
-      <button type="button" onClick={onOpen} className="min-w-0 text-left">
+    <div
+      className={`ml-5 pr-5 py-2 border-t border-border-light [&:nth-child(2)]:border-t-0 grid grid-cols-[minmax(0,1fr)_auto] ${PURCHASE_GRID} gap-x-4 items-center`}
+    >
+      <span className="min-w-0">
         <span className="block text-[15px] text-text-primary break-words">{p.name}</span>
         <span className="block text-[13px] text-text-secondary break-words">
           {sub}
           <span className="sm:hidden">
             {sub && " · "}
-            {p.buyer || t("section.nobody", lang).toLowerCase()}
+            {p.buyer || nobody}
           </span>
         </span>
-      </button>
-      <span className="hidden sm:block text-[15px] text-text-secondary truncate">
-        {p.buyer || t("section.nobody", lang).toLowerCase()}
+      </span>
+      <span className={`hidden sm:block text-[15px] truncate ${p.buyer ? "text-text-secondary" : "text-text-tertiary"}`}>
+        {p.buyer || nobody}
       </span>
       <span className="justify-self-end">{status}</span>
     </div>
@@ -394,7 +662,6 @@ function DishSheet({
   error,
   onClose,
   onSave,
-  canDelete,
   onDelete,
 }: {
   state: DishSheetState;
@@ -403,7 +670,6 @@ function DishSheet({
   error: string;
   onClose: () => void;
   onSave: (name: string, data: Record<string, unknown>) => void;
-  canDelete: boolean;
   onDelete: () => void;
 }) {
   const { day, meal, dish } = state;
@@ -419,7 +685,7 @@ function DishSheet({
 
   return (
     <Sheet
-      title={t("food.dish", lang)}
+      title={dish ? t("food.dishSettings", lang) : t("food.dish", lang)}
       cancelLabel={t("section.cancel", lang)}
       saveLabel={dish ? t("section.save", lang) : t("section.add", lang)}
       onClose={onClose}
@@ -442,7 +708,7 @@ function DishSheet({
       <SheetGroup>
         <TextField label={t("transport.notes", lang)} value={notes} onChange={setNotes} placeholder={t("food.dishNotesHint", lang)} />
       </SheetGroup>
-      {dish && canDelete && (
+      {dish && (
         <SheetGroup>
           <SheetRow className="py-0">
             <button type="button" onClick={onDelete} className="w-full h-11 text-[15px] text-destructive">
@@ -451,6 +717,184 @@ function DishSheet({
           </SheetRow>
         </SheetGroup>
       )}
+    </Sheet>
+  );
+}
+
+const numberInput =
+  "w-[76px] h-8 px-2.5 rounded-lg bg-surface text-right text-[15px] text-text-primary placeholder:text-text-tertiary outline-none tabular-nums";
+
+// Количество: число и единица справа. Старое количество текстом, которое не удалось разобрать,
+// сохраняется как было, пока не введут число.
+function QuantityField<U extends string>({
+  label,
+  value,
+  onChange,
+  unit,
+  onUnit,
+  units,
+  legacy,
+  lang,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  unit: U;
+  onUnit: (u: U) => void;
+  units: { value: U; label: string }[];
+  legacy: string;
+  lang: Lang;
+}) {
+  return (
+    <>
+      <FieldRow label={label}>
+        <span className="ml-auto flex items-center gap-2">
+          <input
+            aria-label={label}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            inputMode="decimal"
+            placeholder="0"
+            className={numberInput}
+          />
+          <Segmented size="sm" label={`${label}: ${units.map((u) => u.label).join(" / ")}`} value={unit} onChange={onUnit} options={units} />
+        </span>
+      </FieldRow>
+      {legacy && !value.trim() && (
+        <SheetRow className="py-2 text-[13px] text-text-secondary">
+          {t("food.oldQuantity", lang).replace("{text}", legacy)}
+        </SheetRow>
+      )}
+    </>
+  );
+}
+
+// Начальное значение поля количества: число из данных или из старого текста.
+function initialQuantity<U extends string>(
+  data: Record<string, unknown>,
+  units: readonly U[],
+  parse: (text: string) => { quantity: number; unit?: U } | null,
+  fallbackUnit: U,
+  lang: Lang
+): { text: string; unit: U; legacy: string } {
+  const savedUnit = units.includes(data.unit as U) ? (data.unit as U) : undefined;
+  if (typeof data.quantity === "number" && Number.isFinite(data.quantity))
+    return { text: formatNumber(data.quantity, lang), unit: savedUnit ?? fallbackUnit, legacy: "" };
+  const legacy = str(data.quantity).trim();
+  const parsed = legacy ? parse(legacy) : null;
+  if (parsed) return { text: formatNumber(parsed.quantity, lang), unit: parsed.unit ?? savedUnit ?? fallbackUnit, legacy: "" };
+  return { text: "", unit: savedUnit ?? fallbackUnit, legacy };
+}
+
+function quantityData(text: string, unit: string, legacy: string) {
+  const quantity = parseNumber(text);
+  if (quantity !== undefined) return { quantity, unit };
+  return { quantity: legacy || undefined, unit: undefined };
+}
+
+function DrinkSheet({
+  drink,
+  participants,
+  lang,
+  saving,
+  error,
+  onClose,
+  onSave,
+}: {
+  drink?: Drink;
+  participants: EventParticipant[];
+  lang: Lang;
+  saving: boolean;
+  error: string;
+  onClose: () => void;
+  onSave: (name: string, data: Record<string, unknown>) => void;
+}) {
+  const initial = drink?.data ?? {};
+  const start = initialQuantity<AlcoholUnit>(
+    initial,
+    ["bottle", "liter"],
+    (text) => (parseNumber(text) !== undefined ? { quantity: parseNumber(text)! } : null),
+    "bottle",
+    lang
+  );
+  const [name, setName] = useState(drink?.name ?? "");
+  const [quantity, setQuantity] = useState(start.text);
+  const [unit, setUnit] = useState<AlcoholUnit>(start.unit);
+  const [volume, setVolume] = useState(typeof initial.volumeL === "number" ? formatNumber(initial.volumeL, lang) : "");
+  const [source, setSource] = useState(str(initial.source));
+  const [cost, setCost] = useState(numText(initial.cost));
+  const [buyer, setBuyer] = useState(payerId(participants, initial.buyerUserId, initial.buyerName));
+  const [localError, setLocalError] = useState("");
+  const volumeLabel = t("food.bottleVolume", lang);
+
+  function save() {
+    if (!name.trim()) {
+      setLocalError(t("section.nameRequired", lang));
+      return;
+    }
+    const data = withPayer(
+      {
+        ...initial,
+        ...quantityData(quantity, unit, start.legacy),
+        volumeL: unit === "bottle" ? parseNumber(volume) : undefined,
+        source: source.trim(),
+        cost: toNumber(cost),
+      },
+      participants,
+      buyer,
+      "buyerUserId",
+      "buyerName",
+      initial
+    );
+    onSave(name.trim(), compact(data));
+  }
+
+  return (
+    <Sheet
+      title={drink ? name || drink.name : t("food.newAlcohol", lang)}
+      cancelLabel={t("section.cancel", lang)}
+      saveLabel={drink ? t("section.save", lang) : t("section.add", lang)}
+      onClose={onClose}
+      onSave={save}
+      saving={saving}
+      error={localError || error}
+    >
+      <SheetGroup>
+        <TextField label={t("transport.name", lang)} value={name} onChange={setName} placeholder={t("food.alcoholPlaceholder", lang)} autoFocus={!drink} />
+        <QuantityField<AlcoholUnit>
+          label={t("items.quantity", lang)}
+          value={quantity}
+          onChange={setQuantity}
+          unit={unit}
+          onUnit={setUnit}
+          units={[
+            { value: "bottle", label: t("food.bottles", lang) },
+            { value: "liter", label: unitLabel("liter", lang) },
+          ]}
+          legacy={start.legacy}
+          lang={lang}
+        />
+        {unit === "bottle" && (
+          <FieldRow label={volumeLabel}>
+            <span className="ml-auto flex items-center gap-2">
+              <input
+                aria-label={volumeLabel}
+                value={volume}
+                onChange={(e) => setVolume(e.target.value)}
+                inputMode="decimal"
+                placeholder="0,5"
+                className={numberInput}
+              />
+              <span className="text-[15px] text-text-secondary">{unitLabel("liter", lang)}</span>
+            </span>
+          </FieldRow>
+        )}
+        <TextField label={t("food.where", lang)} value={source} onChange={setSource} placeholder={t("food.wherePlaceholder", lang)} />
+      </SheetGroup>
+      <SheetGroup>
+        <TextField label={t("items.price", lang)} type="number" value={cost} onChange={setCost} placeholder={t("food.optional", lang)} />
+        <PersonField label={t("food.whoBuys", lang)} value={buyer} onChange={setBuyer} participants={participants} emptyLabel={t("section.nobody", lang).toLowerCase()} />
+      </SheetGroup>
     </Sheet>
   );
 }
@@ -473,8 +917,20 @@ function PurchaseSheet({
   onSave: (name: string, data: Record<string, unknown>) => void;
 }) {
   const initial = purchase?.data ?? {};
+  // Старое «6» без единицы, скорее всего, штуки.
+  const start = initialQuantity<PurchaseUnit>(
+    initial,
+    ["kg", "g", "pcs"],
+    (text) => {
+      const parsed = parsePurchaseQuantity(text);
+      return parsed && { quantity: parsed.quantity, unit: parsed.unit ?? "pcs" };
+    },
+    "kg",
+    lang
+  );
   const [name, setName] = useState(purchase?.name ?? "");
-  const [quantity, setQuantity] = useState(str(initial.quantity) || numText(initial.quantity));
+  const [quantity, setQuantity] = useState(start.text);
+  const [unit, setUnit] = useState<PurchaseUnit>(start.unit);
   const [source, setSource] = useState(str(initial.source));
   const [cost, setCost] = useState(numText(initial.cost));
   const [buyer, setBuyer] = useState(payerId(participants, initial.buyerUserId, initial.buyerName));
@@ -490,7 +946,7 @@ function PurchaseSheet({
     const data = withPayer(
       {
         ...initial,
-        quantity: quantity.trim(),
+        ...quantityData(quantity, unit, start.legacy),
         source: source.trim(),
         notes: notes.trim(),
         cost: toNumber(cost),
@@ -517,7 +973,16 @@ function PurchaseSheet({
     >
       <SheetGroup>
         <TextField label={t("transport.name", lang)} value={name} onChange={setName} placeholder={t("food.namePlaceholder", lang)} autoFocus={!purchase} />
-        <TextField label={t("items.quantity", lang)} value={quantity} onChange={setQuantity} placeholder={t("food.quantityPlaceholder", lang)} />
+        <QuantityField<PurchaseUnit>
+          label={t("items.quantity", lang)}
+          value={quantity}
+          onChange={setQuantity}
+          unit={unit}
+          onUnit={setUnit}
+          units={(["kg", "g", "pcs"] as const).map((u) => ({ value: u, label: unitLabel(u, lang) }))}
+          legacy={start.legacy}
+          lang={lang}
+        />
         <TextField label={t("food.where", lang)} value={source} onChange={setSource} placeholder={t("food.wherePlaceholder", lang)} />
       </SheetGroup>
       <SheetGroup>
@@ -529,7 +994,9 @@ function PurchaseSheet({
           participants={participants}
           emptyLabel={t("section.nobody", lang).toLowerCase()}
         />
-        <ToggleField label={t("food.alreadyBought", lang)} checked={bought || !!toNumber(cost)} onChange={setBought} />
+        {purchase && (
+          <ToggleField label={t("food.alreadyBought", lang)} checked={bought || !!toNumber(cost)} onChange={setBought} />
+        )}
       </SheetGroup>
       <SheetGroup>
         <TextField label={t("transport.notes", lang)} value={notes} onChange={setNotes} placeholder={t("food.notesHint", lang)} />
@@ -546,7 +1013,7 @@ function parseImport(text: string): { name: string; data: Record<string, unknown
     .filter((parts) => parts[0])
     .map(([name, quantity, price]) => {
       const cost = price ? parseFloat(price.replace(",", ".")) : NaN;
-      return { name, data: compact({ quantity, cost: Number.isFinite(cost) ? cost : undefined }) };
+      return { name, data: compact({ ...purchaseQuantityData(quantity), cost: Number.isFinite(cost) ? cost : undefined }) };
     });
 }
 

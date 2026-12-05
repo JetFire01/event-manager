@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { isParticipant, rejectIfArchived } from "@/lib/event-access";
 import { eventLastActivity } from "@/lib/activity";
+import { ITEM_ORDER } from "@/lib/event-load";
 
 export async function GET(
   _request: NextRequest,
@@ -27,6 +28,7 @@ export async function GET(
         orderBy: { sortOrder: "asc" },
         include: {
           items: {
+            orderBy: ITEM_ORDER,
             include: {
               claims: {
                 include: { user: { select: { id: true, nickname: true } } },

@@ -25,6 +25,11 @@ export const eventApi = {
     callApi(items(eventId, blockId), "PATCH", { itemId, name, data }),
   deleteItem: (eventId: string, blockId: string, itemId: string) =>
     callApi(`${items(eventId, blockId)}?itemId=${encodeURIComponent(itemId)}`, "DELETE"),
+  // Новый порядок строк блока: все id строк блока по порядку.
+  reorderItems: (eventId: string, blockId: string, itemIds: string[]) =>
+    callApi(`${items(eventId, blockId)}/order`, "PUT", { itemIds }),
+  addBlock: (eventId: string, type: string, title: string) =>
+    callApi<{ id: string }>(`/api/events/${eventId}/blocks`, "POST", { type, title }),
   updateConfig: (eventId: string, blockId: string, config: Record<string, unknown>) =>
     callApi(items(eventId, blockId), "PATCH", { updateBlock: true, config }),
   claim: (eventId: string, blockItemId: string, claimType: string, data?: Record<string, unknown>) =>

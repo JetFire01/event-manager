@@ -6,7 +6,9 @@ import { createClient } from "@libsql/client";
 import { addItem, createApp, createEvent, people } from "./helpers.mjs";
 
 // Разделы страницы тусовки: блоки, которые есть у каждой тусовки.
-const SECTIONS = ["date_place", "transport", "tent", "equipment", "food", "menu", "activities", "afterparty"];
+const SECTIONS = ["date_place", "transport", "tent", "equipment", "food", "menu", "alcohol", "activities", "afterparty"];
+// Разделы, которые дописывала миграция 20261204000000_event_sections (алкоголь — позже).
+const OLD_SECTIONS = SECTIONS.filter((t) => t !== "alcohol");
 
 const app = await createApp();
 let owner, anna, boris;
@@ -121,14 +123,14 @@ describe("миграция разделов", () => {
       const added = old.slice(3);
       assert.deepEqual(
         added.map((r) => r.type),
-        SECTIONS.filter((t) => !["food", "tent"].includes(t))
+        OLD_SECTIONS.filter((t) => !["food", "tent"].includes(t))
       );
       assert.ok(added.every((r) => r.sortOrder > 5 && r.config === "{}"));
       assert.ok(added.every((r) => /^c[0-9a-f]{24}$/.test(r.id)));
       assert.ok(added.every((r) => !Number.isNaN(Date.parse(r.updatedAt))));
 
       const empty = await rows("empty");
-      assert.deepEqual(empty.map((r) => r.type), SECTIONS);
+      assert.deepEqual(empty.map((r) => r.type), OLD_SECTIONS);
       assert.deepEqual(empty.map((r) => r.title), [
         "Дата и место",
         "Транспорт",
@@ -143,6 +145,51 @@ describe("миграция разделов", () => {
       const columns = (await db.execute(`PRAGMA table_info("EventTemplate")`)).rows.map((r) => r.name);
       assert.ok(!columns.includes("blockTypes"));
       assert.equal((await db.execute(`SELECT "name" FROM "EventTemplate"`)).rows[0].name, "Шаблон");
+    } finally {
+      db.close();
+    }
+  });
+
+  test("старым тусовкам дописывается «Алкоголь», если его нет", async () => {
+    const ALCOHOL_MIGRATION = "20261205210000_alcohol_block";
+    const dir = mkdtempSync(join(process.env.TUSOVKA_TEST_DIR, "migration-"));
+    const db = createClient({ url: `file:${join(dir, "old.db")}` });
+    try {
+      const earlier = readdirSync(migrations)
+        .filter((m) => /^\d/.test(m) && m < ALCOHOL_MIGRATION)
+        .sort();
+      for (const m of earlier) await db.executeMultiple(sql(m));
+
+      const at = "2026-06-01T00:00:00.000+00:00";
+      for (const id of ["with", "without"]) {
+        await db.execute({
+          sql: `INSERT INTO "Event" ("id", "code", "title", "createdBy", "updatedAt") VALUES (?, ?, ?, 'u1', ?)`,
+          args: [id, id === "with" ? "100001" : "100002", `Тусовка ${id}`, at],
+        });
+        await db.execute({
+          sql: `INSERT INTO "Block" ("id", "eventId", "type", "title", "config", "sortOrder", "updatedAt")
+                VALUES (?, ?, 'food', 'Еда', '{}', 3, ?)`,
+          args: [`food-${id}`, id, at],
+        });
+      }
+      await db.execute({
+        sql: `INSERT INTO "Block" ("id", "eventId", "type", "title", "config", "sortOrder", "updatedAt")
+              VALUES ('my-alcohol', 'with', 'alcohol', 'Бар', '{"x":1}', 1, ?)`,
+        args: [at],
+      });
+
+      await db.executeMultiple(sql(ALCOHOL_MIGRATION));
+
+      const alcohol = async (eventId) =>
+        (await db.execute({
+          sql: `SELECT "id", "title", "config", "sortOrder" FROM "Block" WHERE "eventId" = ? AND "type" = 'alcohol'`,
+          args: [eventId],
+        })).rows.map((r) => [r.id, r.title, r.config, r.sortOrder]);
+      // Свой блок остался как был, второго не появилось.
+      assert.deepEqual(await alcohol("with"), [["my-alcohol", "Бар", '{"x":1}', 1]]);
+      const [added] = await alcohol("without");
+      assert.match(added[0], /^c[0-9a-f]{24}$/);
+      assert.deepEqual(added.slice(1), ["Алкоголь", "{}", 4]);
     } finally {
       db.close();
     }
@@ -224,7 +271,7 @@ describe("авторы заметок и блюд", () => {
     assert.equal((await owner.del(`${items}?itemId=${other}`)).status, 200);
   });
 
-  test("блюдо меню хранит предложившего", async () => {
+  test("блюдо меню хранит предложившего, удалить может любой", async () => {
     const event = await trio("Меню");
     const block = event.blockId("menu");
     const items = `${event.url}/blocks/${block}/items`;
@@ -234,7 +281,9 @@ describe("авторы заметок и блюд", () => {
     const patched = await anna.patch(items, { itemId: dish, data: { day: 1, meal: "dinner", suggestedByUserId: await idOf(anna) } });
     assert.equal(patched.status, 200, patched.text);
     assert.equal(JSON.parse(patched.json.data).suggestedByUserId, borisId);
-    assert.equal((await anna.del(`${items}?itemId=${dish}`)).status, 403);
-    assert.equal((await boris.del(`${items}?itemId=${dish}`)).status, 200);
+    // В «Еде и покупках» права у всех одинаковые.
+    assert.equal((await anna.del(`${items}?itemId=${dish}`)).status, 200);
+    const other = await addItem(owner, event, block, "Суп", { day: 2, meal: "lunch" });
+    assert.equal((await boris.del(`${items}?itemId=${other}`)).status, 200);
   });
 });

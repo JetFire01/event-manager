@@ -3,10 +3,13 @@
 import { type Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 
+// Строки блока — в порядке, который задали перетаскиванием (у всех одинаковый).
+export const ITEM_ORDER = [{ sortOrder: "asc" }, { id: "asc" }] satisfies Prisma.BlockItemOrderByWithRelationInput[];
+
 export const EVENT_DETAILS = {
   blocks: {
     orderBy: { sortOrder: "asc" },
-    include: { items: { include: { claims: { include: { user: { select: { id: true, nickname: true } } } } } } },
+    include: { items: { orderBy: ITEM_ORDER, include: { claims: { include: { user: { select: { id: true, nickname: true } } } } } } },
   },
   participants: {
     include: { user: { select: { id: true, nickname: true, telegramId: true } }, surveyResponses: true },

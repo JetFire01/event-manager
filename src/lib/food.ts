@@ -1,7 +1,11 @@
-// Раздел «Еда и покупки»: меню по дням и список покупок. Только чтение.
+// Раздел «Еда и покупки»: меню по дням, алкоголь и список покупок. Только чтение.
 // Блюда меню — позиции блока menu с { dayIndex, meal }: день считается от начала тусовки.
+import { drinks } from "./alcohol.ts";
 import { getAvailableMeals, type Meal } from "./blocks.ts";
 import { addDays, eventDates, type PresenceEvent } from "./presence.ts";
+import { formatAlcoholQuantity, formatPurchaseQuantity } from "./quantity.ts";
+
+type Lang = "ru" | "en";
 
 interface Item {
   id: string;
@@ -38,7 +42,7 @@ export interface Purchase {
   id: string;
   blockId: string;
   name: string;
-  quantity: string;
+  quantity: string; // для показа: «6 кг» или старый текст
   source: string;
   notes: string;
   cost: number;
@@ -96,7 +100,9 @@ export function buildMenu(event: FoodEvent): MenuWeek[] {
   return weeks;
 }
 
-export function purchases(event: FoodEvent & { participants: { user: { id: string; nickname: string } }[] }): Purchase[] {
+type People = { participants: { user: { id: string; nickname: string } }[] };
+
+export function purchases(event: FoodEvent & People, lang: Lang = "ru"): Purchase[] {
   const names = new Map(event.participants.map((p) => [p.user.id, p.user.nickname]));
   return event.blocks
     .filter((b) => b.type === "food")
@@ -109,7 +115,7 @@ export function purchases(event: FoodEvent & { participants: { user: { id: strin
           id: item.id,
           blockId: b.id,
           name: item.name,
-          quantity: str(data.quantity),
+          quantity: formatPurchaseQuantity(data, lang),
           source: str(data.source),
           notes: str(data.notes),
           cost,
@@ -121,4 +127,51 @@ export function purchases(event: FoodEvent & { participants: { user: { id: strin
         };
       })
     );
+}
+
+export interface Drink {
+  id: string;
+  blockId: string;
+  name: string;
+  quantity: string; // для показа: «6 бутылок по 0,75 л», «10 л»
+  source: string;
+  cost: number;
+  buyerId: string;
+  buyer: string;
+  drinks: boolean | null; // мой ответ: пью, не пью, не отвечал
+  data: Record<string, unknown>;
+}
+
+// Напитки всех блоков alcohol (обычно один) и мой ответ «Пью / Не пью» по каждому.
+export function drinkList(
+  event: FoodEvent & {
+    participants: { user: { id: string; nickname: string }; surveyResponses?: { blockId: string; response: string }[] }[];
+  },
+  me: string,
+  lang: Lang
+): Drink[] {
+  const names = new Map(event.participants.map((p) => [p.user.id, p.user.nickname]));
+  const mine = event.participants.find((p) => p.user.id === me)?.surveyResponses ?? [];
+  return event.blocks
+    .filter((b) => b.type === "alcohol")
+    .flatMap((b) => {
+      const response = mine.find((r) => r.blockId === b.id);
+      const answer = response ? parse(response.response) : undefined;
+      return b.items.map((item) => {
+        const data = parse(item.data);
+        const buyerId = str(data.buyerUserId);
+        return {
+          id: item.id,
+          blockId: b.id,
+          name: item.name,
+          quantity: formatAlcoholQuantity(data, lang),
+          source: str(data.source),
+          cost: typeof data.cost === "number" && Number.isFinite(data.cost) ? data.cost : 0,
+          buyerId,
+          buyer: names.get(buyerId) || str(data.buyerName),
+          drinks: drinks(answer, item.name),
+          data,
+        };
+      });
+    });
 }

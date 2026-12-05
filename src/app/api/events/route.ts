@@ -136,7 +136,7 @@ export async function POST(request: NextRequest) {
       if (type === "equipment" && Array.isArray(equipmentItems) && equipmentItems.length > 0) {
         const items = equipmentItems
           .filter((item) => item && typeof item.name === "string" && item.name.trim())
-          .map((item) => {
+          .map((item, index) => {
             const data: Record<string, unknown> = {
               itemMode: item.itemMode === "buy" ? "buy" : "bring",
             };
@@ -145,6 +145,7 @@ export async function POST(request: NextRequest) {
               blockId: block.id,
               name: item.name.trim(),
               data: JSON.stringify(data),
+              sortOrder: index,
             };
           });
         if (items.length > 0) {

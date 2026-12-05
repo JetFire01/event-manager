@@ -129,6 +129,7 @@ model BlockItem {
   blockId   String
   name      String
   data      String   @default("{}")
+  sortOrder Int      @default(0) // порядок строк внутри блока, одинаковый для всех
   updatedAt DateTime @default(now()) @updatedAt
 
   block  Block   @relation(fields: [blockId], references: [id], onDelete: Cascade)

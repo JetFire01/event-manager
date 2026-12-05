@@ -144,8 +144,8 @@ export const BLOCK_TYPES: Record<BlockType, BlockTypeConfig> = {
 };
 
 // Блоки, которые есть у каждой тусовки: создаются вместе с ней (старым тусовкам их
-// дописала миграция 20261204000000_event_sections). Заполнять их или нет — решает
-// организатор.
+// дописали миграции 20261204000000_event_sections и 20261205210000_alcohol_block).
+// Заполнять их или нет — решают участники.
 export const EVENT_SECTION_BLOCKS: BlockType[] = [
   "date_place",
   "transport",
@@ -153,6 +153,7 @@ export const EVENT_SECTION_BLOCKS: BlockType[] = [
   "equipment",
   "food",
   "menu",
+  "alcohol",
   "activities",
   "afterparty",
 ];
