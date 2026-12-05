@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { PLACE_ERROR, templatePlace } from "@/lib/event-template";
 
 export async function GET(
   _request: NextRequest,
@@ -28,9 +29,16 @@ export async function PATCH(
   const { templateId } = await params;
   const body = await request.json();
 
-  const data: Record<string, string> = {};
+  const data: Record<string, string | null> = {};
   if (typeof body.name === "string" && body.name.trim().length >= 2) {
     data.name = body.name.trim();
+  }
+  if ("place" in body) {
+    const place = templatePlace(body.place);
+    if (place === undefined) {
+      return NextResponse.json({ error: PLACE_ERROR }, { status: 400 });
+    }
+    data.place = place;
   }
   if (Array.isArray(body.equipmentItems)) {
     data.equipmentItems = JSON.stringify(body.equipmentItems);

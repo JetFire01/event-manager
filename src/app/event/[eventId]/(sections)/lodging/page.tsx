@@ -17,6 +17,8 @@ import {
 } from "@/components/event/Section";
 import { TextField } from "@/components/event/Fields";
 import { useItemActions } from "@/components/event/useItemActions";
+import { TemplatePicker, useDirectory, type TemplatePreset as Preset } from "@/components/event/TemplatePicker";
+import { lodgingSummary, type LodgingTemplateData } from "@/lib/template-summary";
 import { Sheet, SheetGroup } from "@/components/ui/Sheet";
 import { plural, t, useLang } from "@/lib/i18n";
 import { formatDateRange } from "@/lib/overview";
@@ -33,7 +35,9 @@ export default function LodgingPage() {
   const { lang } = useLang();
   const { event } = useEventDetails();
   const [editing, setEditing] = useState(false);
-  const [sheet, setSheet] = useState<{ tent?: Tent } | null>(null);
+  const [sheet, setSheet] = useState<{ tent?: Tent; preset?: Preset } | null>(null);
+  const [picking, setPicking] = useState(false);
+  const directory = useDirectory<LodgingTemplateData>("/api/lodging-templates", editing);
   const actions = useItemActions();
   const title = t("section.lodging", lang);
   if (!event) return <SectionHeader title={title} />;
@@ -43,6 +47,7 @@ export default function LodgingPage() {
     <TentSheet
       key={sheet.tent?.id ?? "new"}
       tent={sheet.tent}
+      preset={sheet.preset}
       lang={lang}
       saving={actions.saving}
       error={actions.error}
@@ -61,7 +66,13 @@ export default function LodgingPage() {
     const total = list.reduce((s, x) => s + x.spots, 0);
     return (
       <>
-        <SectionHeader title={title} editing onAdd={block ? () => setSheet({}) : undefined} onDone={() => setEditing(false)} />
+        <SectionHeader
+          title={title}
+          editing
+          onFromTemplate={block && directory?.length ? () => setPicking(true) : undefined}
+          onAdd={block ? () => setSheet({}) : undefined}
+          onDone={() => setEditing(false)}
+        />
         {!sheet && actions.error && <ErrorText>{actions.error}</ErrorText>}
         {list.length > 0 ? (
           <Group label={`${t("lodging.tents", lang)} · ${list.length} · ${spotsText(total, lang)}`}>
@@ -82,6 +93,19 @@ export default function LodgingPage() {
           <EmptyCard>{t("lodging.empty", lang)}</EmptyCard>
         )}
         {sheetEl}
+        {picking && directory && (
+          <TemplatePicker
+            items={directory}
+            subtitle={(x) => lodgingSummary(x, lang)}
+            onClose={() => setPicking(false)}
+            onPick={(x) => {
+              setPicking(false);
+              actions.setError("");
+              // Цена из шаблона не переносится: у ночлега в тусовке её нет.
+              setSheet({ preset: { name: x.name, data: { totalSeats: x.seats, notes: x.notes ?? "" } } });
+            }}
+          />
+        )}
       </>
     );
   }
@@ -184,6 +208,7 @@ function NightsChart({ nights, spots, lang }: { nights: Night[]; spots: number; 
 
 function TentSheet({
   tent,
+  preset,
   lang,
   saving,
   error,
@@ -191,14 +216,15 @@ function TentSheet({
   onSave,
 }: {
   tent?: Tent;
+  preset?: Preset;
   lang: Lang;
   saving: boolean;
   error: string;
   onClose: () => void;
   onSave: (name: string, data: Record<string, unknown>) => void;
 }) {
-  const initial = tent?.data ?? {};
-  const [name, setName] = useState(tent?.name ?? "");
+  const initial = tent?.data ?? preset?.data ?? {};
+  const [name, setName] = useState(tent?.name ?? preset?.name ?? "");
   const [spots, setSpots] = useState(numText(initial.totalSeats));
   const [notes, setNotes] = useState(str(initial.notes));
   const [localError, setLocalError] = useState("");

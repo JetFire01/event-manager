@@ -4,7 +4,7 @@ import { useState } from "react";
 import { t, useLang, type Lang } from "@/lib/i18n";
 import { Segmented } from "@/components/ui/Segmented";
 import { Sheet, SheetGroup, SheetRow } from "@/components/ui/Sheet";
-import { NameField, rowInput } from "./fields";
+import { NameField, rowInput, TextInputRow } from "./fields";
 import { DISH_UNITS, dishUnitLabel } from "@/lib/dish-units";
 import {
   parseList,
@@ -23,7 +23,7 @@ function unitOptions(current: string, lang: Lang) {
   return units.map((value) => ({ value, label: dishUnitLabel(value, lang) }));
 }
 
-// Окна шаблона события и блюда — без изменений, только перенесены из page.tsx.
+// Окна шаблона события и блюда.
 
 // Монтируется при открытии, поэтому поля берутся из шаблона один раз.
 export function TemplateEditorModal({
@@ -37,6 +37,7 @@ export function TemplateEditorModal({
 }) {
   const { lang } = useLang();
   const [name, setName] = useState(template?.name ?? "");
+  const [place, setPlace] = useState(template?.place ?? "");
   const [items, setItems] = useState(() =>
     parseList<EquipmentItemTemplate>(template?.equipmentItems)
   );
@@ -59,6 +60,7 @@ export function TemplateEditorModal({
       template ? "PATCH" : "POST",
       {
         name: name.trim(),
+        place: place.trim(),
         equipmentItems: items
           .filter((it) => it.name.trim() !== "")
           .map((it) => ({ name: it.name.trim(), quantity: it.quantity.trim(), itemMode: it.itemMode })),
@@ -80,12 +82,22 @@ export function TemplateEditorModal({
       saving={saving}
       error={error}
     >
-      <NameField
-        value={name}
-        onChange={setName}
-        placeholder={t("templates.namePlaceholder", lang)}
-        autoFocus={!template}
-      />
+      <SheetGroup>
+        <NameField
+          bare
+          value={name}
+          onChange={setName}
+          placeholder={t("templates.namePlaceholder", lang)}
+          autoFocus={!template}
+        />
+        {/* Подставляется в поле «Место» окна «Новая тусовка». */}
+        <TextInputRow
+          label={t("templates.place", lang)}
+          value={place}
+          onChange={setPlace}
+          placeholder={t("templates.optional", lang)}
+        />
+      </SheetGroup>
 
       <SheetGroup label={t("templates.defaultItems", lang)}>
         {items.map((item, idx) => (

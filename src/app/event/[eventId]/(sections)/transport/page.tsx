@@ -18,6 +18,8 @@ import {
 } from "@/components/event/Section";
 import { PersonField, TextAreaField, TextField, FieldRow } from "@/components/event/Fields";
 import { useItemActions } from "@/components/event/useItemActions";
+import { TemplatePicker, useDirectory, type TemplatePreset } from "@/components/event/TemplatePicker";
+import { transportSummary, type TransportTemplateData } from "@/lib/template-summary";
 import { Segmented } from "@/components/ui/Segmented";
 import { Sheet, SheetGroup } from "@/components/ui/Sheet";
 import { plural, t, useLang } from "@/lib/i18n";
@@ -41,7 +43,9 @@ export default function TransportPage() {
   const [editing, setEditing] = useState(false);
   const [direction, setDirection] = useState<Direction>("there");
   const [date, setDate] = useState("");
-  const [sheet, setSheet] = useState<{ vehicle?: Vehicle } | null>(null);
+  const [sheet, setSheet] = useState<{ vehicle?: Vehicle; preset?: TemplatePreset } | null>(null);
+  const [picking, setPicking] = useState(false);
+  const directory = useDirectory<TransportTemplateData>("/api/transport-templates", editing);
   const actions = useItemActions();
   const title = t("section.transport", lang);
   if (!event) return <SectionHeader title={title} />;
@@ -51,6 +55,7 @@ export default function TransportPage() {
     <VehicleSheet
       key={sheet.vehicle?.id ?? "new"}
       vehicle={sheet.vehicle}
+      preset={sheet.preset}
       participants={event.participants}
       lang={lang}
       saving={actions.saving}
@@ -87,6 +92,7 @@ export default function TransportPage() {
         <SectionHeader
           title={title}
           editing
+          onFromTemplate={block && directory?.length ? () => setPicking(true) : undefined}
           onAdd={block ? () => setSheet({}) : undefined}
           onDone={() => setEditing(false)}
         />
@@ -97,6 +103,19 @@ export default function TransportPage() {
         )}
         {all.length === 0 && <EmptyCard>{t("transport.empty", lang)}</EmptyCard>}
         {sheetEl}
+        {picking && directory && (
+          <TemplatePicker
+            items={directory}
+            subtitle={(x) => transportSummary(x, lang)}
+            onClose={() => setPicking(false)}
+            onPick={(x) => {
+              setPicking(false);
+              actions.setError("");
+              const data = { transportType: x.kind === "other" ? "other" : "car", totalSeats: x.seats, notes: x.notes ?? "" };
+              setSheet({ preset: { name: x.name, data } });
+            }}
+          />
+        )}
       </>
     );
   }
@@ -284,6 +303,7 @@ function editSummary(v: Vehicle, lang: Lang, participants: EventParticipant[]): 
 
 function VehicleSheet({
   vehicle,
+  preset,
   participants,
   lang,
   saving,
@@ -292,6 +312,7 @@ function VehicleSheet({
   onSave,
 }: {
   vehicle?: Vehicle;
+  preset?: TemplatePreset;
   participants: EventParticipant[];
   lang: Lang;
   saving: boolean;
@@ -299,12 +320,12 @@ function VehicleSheet({
   onClose: () => void;
   onSave: (name: string, data: Record<string, unknown>) => void;
 }) {
-  const initial = vehicle?.data ?? {};
-  const [isCar, setIsCar] = useState(vehicle ? vehicle.isCar : true);
+  const initial = vehicle?.data ?? preset?.data ?? {};
+  const [isCar, setIsCar] = useState(vehicle ? vehicle.isCar : initial.transportType !== "other");
   const [direction, setDirection] = useState<Direction | "both">(
     vehicle?.roundTrip ? "both" : (vehicle?.direction ?? "there")
   );
-  const [name, setName] = useState(vehicle?.name ?? "");
+  const [name, setName] = useState(vehicle?.name ?? preset?.name ?? "");
   const [seats, setSeats] = useState(numText(initial.totalSeats));
   const [date, setDate] = useState(str(initial.departureDate));
   const [place, setPlace] = useState(str(initial.startPlace));

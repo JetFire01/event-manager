@@ -380,7 +380,7 @@ describe("шаблоны", () => {
     const created = [
       await owner.post("/api/lodging-templates", { name: "Палатка Хаба", seats: 3 }),
       await owner.post("/api/lodging-templates", { name: "Гамак", seats: 1, price: 0 }),
-      await owner.post("/api/activity-templates", { name: "Рафтинг", description: "Инструктор, 3 часа", seats: 24, price: 45 }),
+      await owner.post("/api/activity-templates", { name: "Рафтинг", description: "Инструктор, 3 часа", seats: 24 }),
     ];
     assert.ok(created.every((r) => r.status === 201));
     await withScreen({ client: owner }, async (s) => {
@@ -403,7 +403,7 @@ describe("шаблоны", () => {
       await s.waitForText("Режим редактирования");
       await openTab(s, "Активности");
       await s.waitForNoText("Режим редактирования");
-      await s.waitForText("инструктор, 3 часа · до 24 человек · 45 с человека");
+      await s.waitForText("инструктор, 3 часа · до 24 человек");
       assert.ok(await s.has("Изменить"));
       assert.ok(!(await s.has("Готово")));
     });
@@ -1130,5 +1130,186 @@ describe("страница тусовки", () => {
       await waitFor("новая покупка", () => s.sees("Сыр"), 20_000);
       await s.waitForText("Owner → тебе\n10");
     });
+  });
+});
+
+describe("шаблоны в тусовке", () => {
+  const modal = ".fixed.inset-0";
+  const submit = `${modal} button[type=submit]`;
+  const closed = (s) => waitFor("закрытие окна", async () => !(await s.page.$(modal)));
+  // Строка выбора шаблона: название и серая подпись в одной кнопке.
+  const choice = (name) =>
+    `::-p-xpath(//div[contains(@class,"inset-0")]//button[starts-with(normalize-space(), ${JSON.stringify(name)})])`;
+  const itemsOf = async (event, type) =>
+    (await owner.get(event.url)).json.blocks
+      .find((b) => b.type === type)
+      .items.map((i) => [i.name, JSON.parse(i.data)]);
+
+  test("место шаблона события подставляется в «Новую тусовку», тип в шапке не меняется", async () => {
+    const hills = await owner.post("/api/event-templates", { name: "Горы", place: "Хибины", equipmentItems: [] });
+    assert.equal(hills.status, 201, hills.text);
+    let lake;
+    await withScreen({ client: owner }, async (s) => {
+      await s.open();
+      await s.press("Шаблоны");
+      await s.press("Изменить");
+      await s.press("Добавить");
+      await s.waitForText("Новый шаблон события");
+      // «Место» — сразу после названия, необязательное.
+      assert.deepEqual(
+        await s.page.$$eval(`${modal} input`, (list) => list.slice(0, 2).map((e) => e.placeholder)),
+        ["Например: Шашлыки", "необязательно"]
+      );
+      await s.fill(s.hinted("Например: Шашлыки"), "Озеро");
+      await s.fill(`${modal} input[aria-label="Место"]`, "Вуокса");
+      await s.press("Сохранить");
+      await closed(s);
+      await s.waitForText("Озеро");
+      lake = (await owner.get("/api/event-templates")).json.find((x) => x.name === "Озеро");
+      assert.equal(lake.place, "Вуокса");
+      await s.press("Изменить", "Озеро");
+      assert.equal(await s.value(`${modal} input[aria-label="Место"]`), "Вуокса");
+      await s.press("Отмена");
+      await closed(s);
+
+      await s.open();
+      await s.press("Создать тусовку");
+      await s.fill(s.input("Название"), "Из шаблона");
+      const place = () => s.value(s.input("Место"));
+      await waitFor("шаблоны в списке", async () => (await s.page.$$("select option")).length >= 3);
+      await s.page.select("select", lake.id);
+      assert.equal(await place(), "Вуокса");
+      // Нетронутое место меняется вместе с шаблоном.
+      await s.page.select("select", hills.json.id);
+      assert.equal(await place(), "Хибины");
+      await s.page.select("select", "");
+      assert.equal(await place(), "");
+      // Своё место шаблон не затирает.
+      await s.fill(s.input("Место"), "Карелия");
+      await s.page.select("select", lake.id);
+      assert.equal(await place(), "Карелия");
+      await s.press("Создать");
+      await waitFor("опросник тусовки", () => /^\/event\/[^/]+\/survey$/.test(s.path()));
+      const id = s.path().split("/")[2];
+      const event = (await owner.get(`/api/events/${id}`)).json;
+      assert.equal(event.eventTypeId, lake.id);
+      assert.equal(JSON.parse(event.blocks.find((b) => b.type === "date_place").config).place, "Карелия");
+
+      // В шапке тусовки типа больше нет.
+      await s.open(`/event/${id}/overview`);
+      await s.waitForText("Из шаблона");
+      assert.ok(!(await s.sees("Тип тусовки")));
+      assert.ok(!(await s.has("Озеро")));
+    });
+    for (const id of [lake.id, hills.json.id]) {
+      assert.equal((await owner.del(`/api/event-templates/${id}`)).status, 200);
+    }
+  });
+
+  test("«Из шаблона» в транспорте, ночлеге и активностях", async () => {
+    const event = await trip("Шаблоны внутри");
+    // Пустой справочник — кнопки нет.
+    await withScreen({ client: gosha }, async (s) => {
+      await s.open(`${event.page}/transport`);
+      await s.press("Изменить");
+      await s.waitForText("Режим редактирования");
+      await sleep(500);
+      assert.ok(!(await s.has("Из шаблона")));
+    });
+
+    const post = async (url, body) => [url, await owner.post(url, body)];
+    const created = [
+      await post("/api/transport-templates", { kind: "car", name: "Шкода Пети", seats: 4, notes: "Багажник" }),
+      await post("/api/transport-templates", { kind: "other", name: "Электричка", notes: "С Финляндского" }),
+      await post("/api/lodging-templates", { name: "Палатка Пети", seats: 3, price: 40, notes: "Двухслойная" }),
+      await post("/api/activity-templates", { name: "Рафтинг", description: "Инструктор", seats: 8 }),
+    ];
+    assert.ok(created.every(([, r]) => r.status === 201));
+
+    await withScreen({ client: gosha }, async (s) => {
+      await s.open(`${event.page}/transport`);
+      await s.press("Изменить");
+      await s.press("Из шаблона");
+      await s.waitForText("машина · 4 места · багажник", "другое · без мест · с Финляндского");
+      await s.click(choice("Электричка"));
+      await s.waitForText("Новый транспорт");
+      assert.ok((await s.values(`${modal} input`)).includes("Электричка"));
+      await s.click(submit);
+      await closed(s);
+      await s.press("Из шаблона");
+      await s.click(choice("Шкода Пети"));
+      await s.waitForText("Новый транспорт");
+      await s.click(submit);
+      await closed(s);
+      await s.waitForText("Шкода Пети", "Электричка");
+      const transport = Object.fromEntries(await itemsOf(event, "transport"));
+      assert.equal(transport["Электричка"].transportType, "other");
+      assert.equal(transport["Электричка"].notes, "С Финляндского");
+      assert.ok(!("totalSeats" in transport["Электричка"]));
+      const car = transport["Шкода Пети"];
+      assert.deepEqual([car.transportType, car.totalSeats, car.notes], ["car", 4, "Багажник"]);
+
+      // Ночлег: цена шаблона не переносится.
+      await s.open(`${event.page}/lodging`);
+      await s.press("Изменить");
+      await s.press("Из шаблона");
+      await s.waitForText("3 места · 40 за поездку · двухслойная");
+      await s.click(choice("Палатка Пети"));
+      await s.waitForText("Новая палатка");
+      await s.click(submit);
+      await closed(s);
+      await s.waitForText("Палатка Пети");
+      assert.deepEqual(await itemsOf(event, "tent"), [["Палатка Пети", { totalSeats: 3, notes: "Двухслойная" }]]);
+
+      // Активность: описание — в примечания, места; цену вводят заново.
+      await s.open(`${event.page}/activities`);
+      await s.press("Изменить");
+      await s.press("Из шаблона");
+      await s.waitForText("инструктор · до 8 человек");
+      await s.click(choice("Рафтинг"));
+      await s.waitForText("Новая активность");
+      assert.equal(await s.value('input[aria-label="Цена"]'), "");
+      await s.fill('input[aria-label="Цена"]', "60");
+      await s.click(submit);
+      await closed(s);
+      await s.waitForText("Рафтинг");
+      assert.deepEqual(await itemsOf(event, "activities"), [
+        ["Рафтинг", { notes: "Инструктор", totalSeats: 8, cost: 60 }],
+      ]);
+    });
+
+    for (const [url, res] of created) assert.equal((await owner.del(`${url}/${res.json.id}`)).status, 200);
+  });
+
+  test("в меню блюдо выбирается из справочника, на телефоне тоже", async () => {
+    const DATE_PLACE = {
+      datePlace: { startDate: "2027-07-06", startTime: "", endDate: "2027-07-06", endTime: "", place: "" },
+    };
+    const event = await annaTrip("Меню из справочника", DATE_PLACE);
+    const dishes = [
+      await owner.post("/api/dishes", { name: "Плов", ingredients: [] }),
+      await owner.post("/api/dishes", { name: "Гречка с тушёнкой", ingredients: [] }),
+    ];
+    assert.ok(dishes.every((r) => r.status === 201));
+    const group = `${modal} [role=group][aria-label="Из справочника блюд"]`;
+    const dish = (name) =>
+      `::-p-xpath(//*[@aria-label="Из справочника блюд"]//button[normalize-space()=${JSON.stringify(name)}])`;
+    await withScreen({ client: anna, phone: true }, async (s) => {
+      await s.open(`${event.page}/food`);
+      await s.press("+ Задать блюдо");
+      await s.page.waitForSelector(group);
+      assert.deepEqual(
+        await s.page.$$eval(`${group} button`, (list) => list.map((e) => e.innerText)),
+        ["Гречка с тушёнкой", "Плов"]
+      );
+      await s.click(dish("Плов"));
+      assert.ok((await s.values(`${modal} input`)).includes("Плов"));
+      assert.equal(await s.page.$eval(dish("Плов"), (e) => e.ariaPressed), "true");
+      await s.click(submit);
+      await closed(s);
+      await s.waitForText("Плов");
+      assert.deepEqual((await itemsOf(event, "menu")).map(([name]) => name), ["Плов"]);
+    });
+    for (const res of dishes) assert.equal((await owner.del(`/api/dishes/${res.json.id}`)).status, 200);
   });
 });

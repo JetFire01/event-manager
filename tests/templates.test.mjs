@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { before, describe, test } from "node:test";
 import { createClient } from "@libsql/client";
-import { createApp, people } from "./helpers.mjs";
+import { createApp, createEvent, people } from "./helpers.mjs";
 import { activitySummary, lodgingSummary, transportSummary } from "../src/lib/template-summary.ts";
 
 // Справочники шаблонов транспорта, ночлега и активностей (главная → «Шаблоны»).
@@ -128,15 +128,17 @@ describe("справочники шаблонов", () => {
   test("активности: всё, кроме названия, необязательно", async () => {
     const url = "/api/activity-templates";
     const sauna = await owner.post(url, { name: "Сауна на берегу" });
-    assert.deepEqual(fields(sauna.json), { name: "Сауна на берегу", description: null, seats: null, price: null });
+    assert.deepEqual(fields(sauna.json), { name: "Сауна на берегу", description: null, seats: null });
 
+    // Цены у шаблона активности нет — присланная не сохраняется.
     const rafting = await anna.post(url, { name: "Рафтинг", description: " Инструктор, 3 часа ", seats: 24, price: 45 });
-    assert.deepEqual(fields(rafting.json), { name: "Рафтинг", description: "Инструктор, 3 часа", seats: 24, price: 45 });
+    assert.deepEqual(fields(rafting.json), { name: "Рафтинг", description: "Инструктор, 3 часа", seats: 24 });
+    assert.equal("price" in rafting.json, false);
 
     assert.equal((await owner.post(url, { name: "Экскурсия", seats: 0 })).json.error, "Мест — целое число от 1 до 999");
     assert.equal((await owner.post(url, { name: "рафтинг" })).status, 409);
-    const patched = await owner.patch(`${url}/${rafting.json.id}`, { seats: null, price: 0 });
-    assert.deepEqual([patched.json.seats, patched.json.price, patched.json.description], [null, 0, "Инструктор, 3 часа"]);
+    const patched = await owner.patch(`${url}/${rafting.json.id}`, { seats: null });
+    assert.deepEqual([patched.json.seats, patched.json.description], [null, "Инструктор, 3 часа"]);
     assert.deepEqual((await owner.get(url)).json.map((t) => t.name), ["Рафтинг", "Сауна на берегу"]);
   });
 
@@ -154,6 +156,45 @@ describe("справочники шаблонов", () => {
     const names = (await owner.get("/api/event-templates")).json.map((t) => t.name);
     assert.deepEqual(names.filter((n) => ["Сплав", "Барбекю", "яхта"].includes(n)), ["Барбекю", "Сплав", "яхта"]);
     assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b, "ru", { sensitivity: "base" })));
+  });
+});
+
+describe("шаблон события", () => {
+  test("место: необязательное, обрезается, не длиннее 200 символов", async () => {
+    const url = "/api/event-templates";
+    const plain = await owner.post(url, { name: "Без места", equipmentItems: [] });
+    assert.equal(plain.status, 201, plain.text);
+    assert.equal(plain.json.place, null);
+
+    const lake = await owner.post(url, { name: "Озеро", place: "  Вуокса, Лосево ", equipmentItems: [] });
+    assert.equal(lake.status, 201, lake.text);
+    assert.equal(lake.json.place, "Вуокса, Лосево");
+    for (const place of ["я".repeat(201), 42]) {
+      const bad = await owner.post(url, { name: "Слишком", place, equipmentItems: [] });
+      assert.equal(bad.status, 400, String(place).slice(0, 10));
+      assert.equal(bad.json.error, "Место — не длиннее 200 символов");
+    }
+
+    // Правка без места его не трогает; пустое место стирает.
+    const renamed = await owner.patch(`${url}/${lake.json.id}`, { name: "Озеро летом" });
+    assert.equal(renamed.status, 200, renamed.text);
+    assert.equal(renamed.json.place, "Вуокса, Лосево");
+    assert.equal((await owner.patch(`${url}/${lake.json.id}`, { place: "я".repeat(201) })).status, 400);
+    assert.equal((await owner.patch(`${url}/${lake.json.id}`, { place: " Ладога " })).json.place, "Ладога");
+    assert.equal((await owner.patch(`${url}/${lake.json.id}`, { place: "  " })).json.place, null);
+  });
+
+  test("тип тусовки задаётся только при создании", async () => {
+    const first = await owner.post("/api/event-templates", { name: "Тип при создании", equipmentItems: [] });
+    const second = await owner.post("/api/event-templates", { name: "Другой тип", equipmentItems: [] });
+    const event = await createEvent(owner, { eventTypeId: first.json.id });
+    assert.equal((await owner.get(event.url)).json.eventTypeId, first.json.id);
+
+    const res = await owner.patch(event.url, { eventTypeId: second.json.id, description: "Новое описание" });
+    assert.equal(res.status, 200, res.text);
+    const saved = (await owner.get(event.url)).json;
+    assert.equal(saved.eventTypeId, first.json.id);
+    assert.equal(saved.description, "Новое описание");
   });
 });
 
@@ -181,11 +222,11 @@ describe("подписи строк", () => {
   });
 
   test("активности", () => {
-    const activity = (description, seats, price) => ({ id: "1", name: "А", description, seats, price });
-    assert.equal(activitySummary(activity("Инструктор, 3 часа", 24, 45), "ru"), "инструктор, 3 часа · до 24 человек · 45 с человека");
-    assert.equal(activitySummary(activity(null, 21, null), "ru"), "до 21 человека · бесплатно");
-    assert.equal(activitySummary(activity("ГЭС", null, 0), "ru"), "ГЭС · бесплатно");
-    assert.equal(activitySummary(activity(null, 1, 10), "en"), "up to 1 person · 10 per person");
+    const activity = (description, seats) => ({ id: "1", name: "А", description, seats });
+    assert.equal(activitySummary(activity("Инструктор, 3 часа", 24), "ru"), "инструктор, 3 часа · до 24 человек");
+    assert.equal(activitySummary(activity(null, 21), "ru"), "до 21 человека");
+    assert.equal(activitySummary(activity("ГЭС", null), "ru"), "ГЭС");
+    assert.equal(activitySummary(activity(null, 1), "en"), "up to 1 person");
   });
 });
 
@@ -222,6 +263,35 @@ describe("миграция справочников шаблонов", () => {
         db.execute(`INSERT INTO "LodgingTemplate" ("id", "name", "createdBy", "updatedAt")
                     VALUES ('l', 'Палатка', 'u', '2026-12-05T00:00:00.000+00:00')`)
       );
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("миграция места в шаблоне события", () => {
+  const migrations = new URL("../prisma/migrations/", import.meta.url).pathname;
+  const NAME = "20261205230000_event_template_place";
+  const sql = (name) => readFileSync(join(migrations, name, "migration.sql"), "utf8");
+
+  test("добавляет место, убирает цену активности, строки остаются", async () => {
+    const dir = mkdtempSync(join(process.env.TUSOVKA_TEST_DIR, "migration-"));
+    const db = createClient({ url: `file:${join(dir, "old.db")}` });
+    try {
+      const earlier = readdirSync(migrations).filter((m) => /^\d/.test(m) && m < NAME).sort();
+      for (const m of earlier) await db.executeMultiple(sql(m));
+      await db.execute(`INSERT INTO "EventTemplate" ("id", "name", "equipmentItems", "createdBy", "updatedAt")
+                        VALUES ('e', 'Сплав', '[]', 'u', '2026-12-05T00:00:00.000+00:00')`);
+      await db.execute(`INSERT INTO "ActivityTemplate" ("id", "name", "description", "seats", "price", "createdBy", "updatedAt")
+                        VALUES ('a', 'Рафтинг', 'Инструктор', 8, 45, 'u', '2026-12-05T00:00:00.000+00:00')`);
+
+      await db.executeMultiple(sql(NAME));
+
+      const template = (await db.execute(`SELECT "name", "place" FROM "EventTemplate"`)).rows[0];
+      assert.deepEqual([template.name, template.place], ["Сплав", null]);
+      const activity = (await db.execute(`SELECT * FROM "ActivityTemplate"`)).rows[0];
+      assert.deepEqual([activity.name, activity.description, activity.seats], ["Рафтинг", "Инструктор", 8]);
+      assert.ok(!("price" in activity));
     } finally {
       db.close();
     }

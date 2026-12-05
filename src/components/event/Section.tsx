@@ -16,6 +16,7 @@ export function SectionHeader({
   onDone,
   onAdd,
   addLabel,
+  onFromTemplate,
 }: {
   title: string;
   aside?: ReactNode;
@@ -24,6 +25,8 @@ export function SectionHeader({
   onDone?: () => void;
   onAdd?: () => void;
   addLabel?: string;
+  // «Из шаблона» — рядом с «Добавить», если в справочнике что-то есть.
+  onFromTemplate?: () => void;
 }) {
   const { lang } = useLang();
   // Тусовка в архиве — только чтение: кнопки «Изменить» нет.
@@ -38,6 +41,11 @@ export function SectionHeader({
           {!editing && onEdit && (
             <button type="button" onClick={onEdit} className="text-[15px] text-accent hover:opacity-70">
               {t("section.edit", lang)}
+            </button>
+          )}
+          {editing && onFromTemplate && (
+            <button type="button" onClick={onFromTemplate} className="text-[15px] text-accent hover:opacity-70">
+              {t("section.fromTemplate", lang)}
             </button>
           )}
           {editing && onAdd && (

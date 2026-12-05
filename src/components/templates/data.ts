@@ -11,6 +11,7 @@ export type {
 export interface TemplateData {
   id: string;
   name: string;
+  place: string | null;
   equipmentItems: string;
   createdBy: string;
 }

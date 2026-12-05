@@ -5,9 +5,10 @@ import { ReactNode, useEffect, useRef } from "react";
 interface SheetProps {
   title: string;
   cancelLabel: string;
-  saveLabel: string;
+  // Без saveLabel / onSave — окно выбора: только «Отмена».
+  saveLabel?: string;
   onClose: () => void;
-  onSave: () => void;
+  onSave?: () => void;
   saving?: boolean;
   error?: string;
   children: ReactNode;
@@ -56,7 +57,7 @@ export function Sheet({
         aria-label={title}
         onSubmit={(e) => {
           e.preventDefault();
-          if (!saving) onSave();
+          if (!saving) onSave?.();
         }}
         className="w-full max-w-[560px] m-auto bg-surface rounded-[var(--radius-apple-lg)] shadow-[var(--shadow-apple-lg)]"
       >
@@ -69,13 +70,17 @@ export function Sheet({
             {cancelLabel}
           </button>
           <h2 className="text-[17px] font-semibold text-text-primary text-center">{title}</h2>
-          <button
-            type="submit"
-            disabled={saving}
-            className="justify-self-end text-[15px] font-semibold text-accent hover:opacity-70 transition-opacity disabled:opacity-40"
-          >
-            {saveLabel}
-          </button>
+          {saveLabel ? (
+            <button
+              type="submit"
+              disabled={saving}
+              className="justify-self-end text-[15px] font-semibold text-accent hover:opacity-70 transition-opacity disabled:opacity-40"
+            >
+              {saveLabel}
+            </button>
+          ) : (
+            <span />
+          )}
         </div>
         <div className="flex flex-col gap-5 px-4 pb-4">
           {error && (

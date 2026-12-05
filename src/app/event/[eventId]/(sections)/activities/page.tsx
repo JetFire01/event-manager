@@ -7,6 +7,8 @@ import { EditRow, EmptyCard, ErrorText, Group, GroupLabel, ItemCard, Pill, Row, 
 import { PersonField, TextField } from "@/components/event/Fields";
 import { useItemActions } from "@/components/event/useItemActions";
 import { Sheet, SheetGroup } from "@/components/ui/Sheet";
+import { TemplatePicker, useDirectory, type TemplatePreset } from "@/components/event/TemplatePicker";
+import { activitySummary, type ActivityTemplateData } from "@/lib/template-summary";
 import { plural, t, useLang } from "@/lib/i18n";
 import { formatAmount } from "@/lib/overview";
 import { Activity, activities } from "@/lib/activities";
@@ -39,7 +41,9 @@ export default function ActivitiesPage() {
   const { user } = useAuth();
   const { event } = useEventDetails();
   const [editing, setEditing] = useState(false);
-  const [sheet, setSheet] = useState<{ activity?: Activity } | null>(null);
+  const [sheet, setSheet] = useState<{ activity?: Activity; preset?: TemplatePreset } | null>(null);
+  const [picking, setPicking] = useState(false);
+  const directory = useDirectory<ActivityTemplateData>("/api/activity-templates", editing);
   const actions = useItemActions();
   const title = t("section.activities", lang);
   if (!event || !user) return <SectionHeader title={title} />;
@@ -51,6 +55,7 @@ export default function ActivitiesPage() {
     <ActivitySheet
       key={sheet.activity?.id ?? "new"}
       activity={sheet.activity}
+      preset={sheet.preset}
       participants={event.participants}
       lang={lang}
       saving={actions.saving}
@@ -68,7 +73,13 @@ export default function ActivitiesPage() {
   if (editing) {
     return (
       <>
-        <SectionHeader title={title} editing onAdd={block ? () => setSheet({}) : undefined} onDone={() => setEditing(false)} />
+        <SectionHeader
+          title={title}
+          editing
+          onFromTemplate={block && directory?.length ? () => setPicking(true) : undefined}
+          onAdd={block ? () => setSheet({}) : undefined}
+          onDone={() => setEditing(false)}
+        />
         {!sheet && actions.error && <ErrorText>{actions.error}</ErrorText>}
         {list.length > 0 ? (
           <Group label={label}>
@@ -95,6 +106,18 @@ export default function ActivitiesPage() {
           <EmptyCard>{t("activities.empty", lang)}</EmptyCard>
         )}
         {sheetEl}
+        {picking && directory && (
+          <TemplatePicker
+            items={directory}
+            subtitle={(x) => activitySummary(x, lang)}
+            onClose={() => setPicking(false)}
+            onPick={(x) => {
+              setPicking(false);
+              actions.setError("");
+              setSheet({ preset: { name: x.name, data: { notes: x.description ?? "", totalSeats: x.seats } } });
+            }}
+          />
+        )}
       </>
     );
   }
@@ -169,6 +192,7 @@ export default function ActivitiesPage() {
 
 function ActivitySheet({
   activity,
+  preset,
   participants,
   lang,
   saving,
@@ -177,6 +201,7 @@ function ActivitySheet({
   onSave,
 }: {
   activity?: Activity;
+  preset?: TemplatePreset;
   participants: EventParticipant[];
   lang: Lang;
   saving: boolean;
@@ -184,8 +209,8 @@ function ActivitySheet({
   onClose: () => void;
   onSave: (name: string, data: Record<string, unknown>) => void;
 }) {
-  const initial = activity?.data ?? {};
-  const [name, setName] = useState(activity?.name ?? "");
+  const initial = activity?.data ?? preset?.data ?? {};
+  const [name, setName] = useState(activity?.name ?? preset?.name ?? "");
   const [notes, setNotes] = useState(str(initial.notes));
   const [date, setDate] = useState(activity?.date ?? "");
   const [time, setTime] = useState(str(initial.time));

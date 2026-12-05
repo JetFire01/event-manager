@@ -214,16 +214,14 @@ export function ActivitySheet({ template, onClose, onSaved }: SheetProps<Activit
   const [name, setName] = useState(text(template?.name));
   const [description, setDescription] = useState(text(template?.description));
   const [seats, setSeats] = useState(num(template?.seats));
-  const [price, setPrice] = useState(num(template?.price));
 
+  // Цены нет: её каждый раз вводят в самой тусовке.
   function build(lang: Lang) {
     const nameError = checkName(name, lang);
     if (nameError) return nameError;
     const s = seatsValue(seats, false, lang);
     if (typeof s === "string") return s;
-    const p = priceValue(price, lang);
-    if (typeof p === "string") return p;
-    return { name: name.trim(), description: description.trim(), seats: s, price: p };
+    return { name: name.trim(), description: description.trim(), seats: s };
   }
 
   return (
@@ -253,13 +251,6 @@ export function ActivitySheet({ template, onClose, onSaved }: SheetProps<Activit
       </SheetGroup>
       <SheetGroup>
         <SeatsRow value={seats} onChange={setSeats} placeholder="—" />
-        <TextInputRow
-          numeric
-          label={t("activityTpl.price", lang)}
-          value={price}
-          onChange={setPrice}
-          placeholder={t("templates.optional", lang)}
-        />
       </SheetGroup>
     </DirectorySheet>
   );

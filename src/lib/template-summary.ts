@@ -25,7 +25,6 @@ export interface ActivityTemplateData {
   name: string;
   description: string | null;
   seats: number | null;
-  price: number | null;
 }
 
 // «Инструктор, 3 часа» → «инструктор, 3 часа»; аббревиатуры («ГЭС») не трогаем.
@@ -64,10 +63,5 @@ export function activitySummary(t: ActivityTemplateData, lang: Lang): string {
     (lang === "ru"
       ? `до ${t.seats} ${pluralRu(t.seats, ["человека", "человек", "человек"])}`
       : `up to ${t.seats} ${t.seats === 1 ? "person" : "people"}`);
-  const cost = t.price
-    ? `${formatAmount(t.price)} ${lang === "ru" ? "с человека" : "per person"}`
-    : lang === "ru"
-      ? "бесплатно"
-      : "free";
-  return join([note(t.description), people, cost]);
+  return join([note(t.description), people]);
 }

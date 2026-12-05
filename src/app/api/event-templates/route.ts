@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { PLACE_ERROR, templatePlace } from "@/lib/event-template";
 
 export async function GET() {
   const templates = await prisma.eventTemplate.findMany();
@@ -15,8 +16,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Не авторизован" }, { status: 401 });
   }
 
-  const body = await request.json();
+  const body = await request.json().catch(() => ({}));
   const { name, equipmentItems } = body;
+  const place = templatePlace(body.place);
+  if (place === undefined) {
+    return NextResponse.json({ error: PLACE_ERROR }, { status: 400 });
+  }
 
   if (!name || typeof name !== "string" || name.trim().length < 2) {
     return NextResponse.json(
@@ -28,6 +33,7 @@ export async function POST(request: NextRequest) {
   const template = await prisma.eventTemplate.create({
     data: {
       name: name.trim(),
+      place,
       equipmentItems: JSON.stringify(
         Array.isArray(equipmentItems) ? equipmentItems : []
       ),

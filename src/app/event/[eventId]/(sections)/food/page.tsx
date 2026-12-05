@@ -8,6 +8,7 @@ import { FieldRow, PersonField, TextAreaField, TextField, ToggleField } from "@/
 import { useItemActions } from "@/components/event/useItemActions";
 import { SortableList } from "@/components/event/Sortable";
 import { AIShoppingListModal } from "@/components/event/AIShoppingListModal";
+import { useDirectory } from "@/components/event/TemplatePicker";
 import { Sheet, SheetGroup, SheetRow } from "@/components/ui/Sheet";
 import { Segmented } from "@/components/ui/Segmented";
 import { t, useLang, serverError } from "@/lib/i18n";
@@ -676,6 +677,10 @@ function DishSheet({
   const [name, setName] = useState(dish?.name ?? "");
   const [notes, setNotes] = useState(dish?.notes ?? "");
   const [localError, setLocalError] = useState("");
+  // Блюда из справочника — нажатие подставляет название. По совпадению названия ИИ-список
+  // покупок берёт нормы на человека.
+  const directory = useDirectory<{ id: string; name: string }>("/api/dishes", true) ?? [];
+  const picked = name.trim().toLowerCase();
   const when = `${new Intl.DateTimeFormat(locale(lang), {
     weekday: "short",
     day: "numeric",
@@ -705,6 +710,33 @@ function DishSheet({
         </FieldRow>
         <TextField label={t("food.dish", lang)} value={name} onChange={setName} placeholder={t("food.dishPlaceholder", lang)} autoFocus={!dish} />
       </SheetGroup>
+      {directory.length > 0 && (
+        <SheetGroup label={t("food.fromDishes", lang)}>
+          <SheetRow className="py-3">
+            <div role="group" aria-label={t("food.fromDishes", lang)} className="flex flex-wrap gap-2">
+              {directory.map((d) => {
+                const active = d.name.trim().toLowerCase() === picked;
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      setName(d.name);
+                      setLocalError("");
+                    }}
+                    className={`h-8 px-3 rounded-full text-[14px] transition-colors ${
+                      active ? "bg-accent text-white" : "bg-surface text-text-primary hover:bg-border-light"
+                    }`}
+                  >
+                    {d.name}
+                  </button>
+                );
+              })}
+            </div>
+          </SheetRow>
+        </SheetGroup>
+      )}
       <SheetGroup>
         <TextField label={t("transport.notes", lang)} value={notes} onChange={setNotes} placeholder={t("food.dishNotesHint", lang)} />
       </SheetGroup>

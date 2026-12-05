@@ -582,6 +582,8 @@ function CreateEventModal({
   const [description, setDescription] = useState("");
   const [dates, setDates] = useState(NO_DATES);
   const [eventTypeId, setEventTypeId] = useState("");
+  // Место, подставленное из шаблона: при смене шаблона меняется, только если его не правили.
+  const [templatePlace, setTemplatePlace] = useState("");
   const [accessMode, setAccessMode] = useState<AccessMode>("open");
   const [people, setPeople] = useState<PickedPerson[]>([]);
   const [password, setPassword] = useState("");
@@ -595,6 +597,14 @@ function CreateEventModal({
       .then(setTemplates)
       .catch(() => setTemplates([]));
   }, [open]);
+
+  // Шаблон применяется один раз, при создании; его место сразу видно в поле «Место».
+  function chooseTemplate(id: string) {
+    setEventTypeId(id);
+    const place = templates.find((tpl) => tpl.id === id)?.place ?? "";
+    if (!dates.place.trim() || dates.place === templatePlace) setDates({ ...dates, place });
+    setTemplatePlace(place);
+  }
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -629,6 +639,7 @@ function CreateEventModal({
       setDescription("");
       setDates(NO_DATES);
       setEventTypeId("");
+      setTemplatePlace("");
       setAccessMode("open");
       setPassword("");
       setPeople([]);
@@ -668,7 +679,7 @@ function CreateEventModal({
           </label>
           <select
             value={eventTypeId}
-            onChange={(e) => setEventTypeId(e.target.value)}
+            onChange={(e) => chooseTemplate(e.target.value)}
             className="w-full px-3.5 py-2.5 bg-surface-card border border-border rounded-[var(--radius-apple)] text-text-primary transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
           >
             <option value="">{t("templates.eventTypeNone", lang)}</option>

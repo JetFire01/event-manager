@@ -87,19 +87,18 @@ export function cleanTemplate(kind: DirectoryKind, raw: Record<string, unknown>)
     return { data: { name, seats: s, price: p, notes } };
   }
 
+  // Цены у активности нет: её каждый раз вводят в самой тусовке.
   const s = seats(raw.seats);
   if (s === undefined) return { error: SEATS_ERROR };
-  const p = price(raw.price);
-  if (p === undefined) return { error: PRICE_ERROR };
   const description = optionalText(raw.description);
   if (description === undefined) return { error: TEXT_ERROR };
-  return { data: { name, description, seats: s, price: p } };
+  return { data: { name, description, seats: s } };
 }
 
 const FIELDS: Record<DirectoryKind, string[]> = {
   transport: ["kind", "name", "seats", "notes"],
   lodging: ["name", "seats", "price", "notes"],
-  activity: ["name", "description", "seats", "price"],
+  activity: ["name", "description", "seats"],
 };
 
 const DUPLICATE = "Шаблон с таким названием уже есть";
