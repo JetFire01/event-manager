@@ -86,6 +86,42 @@ model Dish {
   updatedAt   DateTime @updatedAt
 }
 
+// Справочники шаблонов (главная → «Шаблоны»). В тусовку пока не подставляются.
+// Названия уникальны внутри справочника без учёта регистра — проверяется в коде, как у блюд.
+// Даты и время здесь не хранятся: их задают в конкретной тусовке.
+model TransportTemplate {
+  id        String   @id @default(cuid())
+  kind      String   @default("car") // car | other («Автобус, поезд…» — без мест)
+  name      String
+  seats     Int?
+  notes     String?
+  createdBy String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model LodgingTemplate {
+  id        String   @id @default(cuid())
+  name      String
+  seats     Int
+  price     Float? // за поездку
+  notes     String?
+  createdBy String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ActivityTemplate {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  seats       Int?
+  price       Float? // с человека
+  createdBy   String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
 model Participant {
   id         String   @id @default(cuid())
   eventId    String

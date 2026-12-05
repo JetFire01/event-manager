@@ -3,9 +3,9 @@ import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 
 export async function GET() {
-  const templates = await prisma.eventTemplate.findMany({
-    orderBy: { createdAt: "desc" },
-  });
+  const templates = await prisma.eventTemplate.findMany();
+  // По алфавиту, как остальные справочники; сортируем здесь — SQLite сравнивает кириллицу побайтно.
+  templates.sort((a, b) => a.name.localeCompare(b.name, "ru", { sensitivity: "base" }));
   return NextResponse.json(templates);
 }
 

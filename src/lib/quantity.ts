@@ -37,7 +37,7 @@ export function parseNumber(text: string): number | undefined {
   return text.trim() && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
-function pluralRu(n: number, forms: [string, string, string]): string {
+export function pluralRu(n: number, forms: [string, string, string]): string {
   if (!Number.isInteger(n)) return forms[1];
   const tens = n % 100;
   const ones = n % 10;

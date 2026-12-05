@@ -231,6 +231,12 @@ describe("шаблоны", () => {
   const closed = (s) => waitFor("закрытие окна", async () => !(await s.page.$(modal)));
   // n-е поле с подсказкой (с 1), когда в окне их несколько.
   const nth = (placeholder, n) => `::-p-xpath((//input[@placeholder="${placeholder}"])[${n}])`;
+  // Пилюля справочника: в ней ещё количество («Транспорт 4»).
+  const pill = (name) => `::-p-xpath(//button[@aria-pressed][starts-with(normalize-space(), ${JSON.stringify(name)})])`;
+  const openTab = async (s, name) => {
+    await s.click(pill(name));
+    await waitFor(`вкладка ${name}`, async () => (await s.page.$eval(pill(name), (e) => e.ariaPressed)) === "true");
+  };
 
   test("редактор показывает данные своего шаблона", async () => {
     for (const body of [
@@ -251,11 +257,14 @@ describe("шаблоны", () => {
       };
       await s.open();
       await s.press("Шаблоны");
-      // Карточка: сводка вещей; разделы шаблон больше не выбирает.
-      await s.waitForText("котёл", "нет");
-      assert.ok(!(await s.sees("Базовый расход")));
+      // В просмотре — только названия, без вещей и кнопок в строках.
+      await s.waitForText("События · 2", "Сплав", "Шашлыки");
+      assert.ok(!(await s.sees("котёл")));
       assert.ok(!(await s.sees("Разделы")));
+      assert.ok(!(await s.has("Удалить")));
 
+      await s.press("Изменить");
+      await s.waitForText("Режим редактирования");
       await s.press("Изменить", "Шашлыки");
       await s.page.waitForSelector(modal);
       await s.waitForText("Изменить шаблон");
@@ -289,9 +298,12 @@ describe("шаблоны", () => {
       await s.press("Добавить вещь"); // пустая строка не сохранится
       await save(s);
       await closed(s);
-      await s.waitForText("Байдарки", "весло");
+      await s.waitForText("Байдарки");
       await s.press("Удалить", "Байдарки");
       await s.waitForNoText("Байдарки");
+      await s.press("Готово");
+      await s.waitForNoText("Режим редактирования");
+      assert.ok(!(await s.has("Удалить")));
     });
 
     const saved = (await owner.get("/api/event-templates")).json;
@@ -309,9 +321,10 @@ describe("шаблоны", () => {
       s.page.on("dialog", (d) => d.accept());
       await s.open();
       await s.press("Шаблоны");
-      await s.press("Блюда");
+      await openTab(s, "Блюда");
       await s.waitForText("Пока нет блюд");
 
+      await s.press("Изменить");
       await s.press("Добавить");
       await s.waitForText("Новое блюдо", "Продукты на одного человека");
       await s.fill(s.hinted("Например: Плов"), "Плов");
@@ -349,6 +362,97 @@ describe("шаблоны", () => {
     });
     assert.deepEqual((await owner.get("/api/dishes")).json, []);
   });
+
+  test("пилюли: порядок, количество, смена вкладки выходит из режима «Изменить»", async () => {
+    const created = [
+      await owner.post("/api/lodging-templates", { name: "Палатка Хаба", seats: 3 }),
+      await owner.post("/api/lodging-templates", { name: "Гамак", seats: 1, price: 0 }),
+      await owner.post("/api/activity-templates", { name: "Рафтинг", description: "Инструктор, 3 часа", seats: 24, price: 45 }),
+    ];
+    assert.ok(created.every((r) => r.status === 201));
+    await withScreen({ client: owner }, async (s) => {
+      await s.open();
+      await s.press("Шаблоны");
+      await s.waitForText("Ночлег 2");
+      const count = async (url) => (await owner.get(url)).json.length;
+      const pills = await s.page.$$eval("button[aria-pressed]", (list) => list.map((e) => e.innerText.replace(/\s+/g, " ")));
+      assert.deepEqual(pills, [
+        `События ${await count("/api/event-templates")}`,
+        `Транспорт ${await count("/api/transport-templates")}`,
+        "Ночлег 2",
+        `Блюда ${await count("/api/dishes")}`,
+        "Активности 1",
+      ]);
+
+      await openTab(s, "Ночлег");
+      await s.waitForText("Ночлег · 2", "Гамак", "1 место", "3 места");
+      await s.press("Изменить");
+      await s.waitForText("Режим редактирования");
+      await openTab(s, "Активности");
+      await s.waitForNoText("Режим редактирования");
+      await s.waitForText("инструктор, 3 часа · до 24 человек · 45 с человека");
+      assert.ok(await s.has("Изменить"));
+      assert.ok(!(await s.has("Готово")));
+    });
+    for (const [url, res] of [
+      ["/api/lodging-templates", created[0]],
+      ["/api/lodging-templates", created[1]],
+      ["/api/activity-templates", created[2]],
+    ]) {
+      assert.equal((await owner.del(`${url}/${res.json.id}`)).status, 200);
+    }
+  });
+
+  test("транспорт добавляется, меняется и удаляется на телефоне", async () => {
+    await withScreen({ client: owner, phone: true }, async (s) => {
+      s.page.on("dialog", (d) => d.accept());
+      const seats = `${modal} input[aria-label="Мест"]`;
+      await s.open();
+      await s.press("Шаблоны");
+      await openTab(s, "Транспорт");
+      await s.waitForText("Пока нет шаблонов транспорта");
+      await s.press("Изменить");
+      await s.press("Добавить");
+      await s.waitForText("Новый шаблон транспорта");
+
+      // Машина без мест не сохраняется.
+      await s.fill(s.hinted("Например: Шкода Пети"), "Шкода Пети");
+      await save(s);
+      await s.waitForText("Укажите количество мест");
+      await s.fill(seats, "5");
+      await s.fill(s.hinted("багажник на крыше"), "Багажник на крыше");
+      await save(s);
+      await closed(s);
+      await s.waitForText("Транспорт · 1", "машина · 5 мест · багажник на крыше");
+
+      // У «Автобус, поезд…» поля «Мест» нет.
+      await s.press("Добавить");
+      await s.waitForText("Новый шаблон транспорта");
+      await s.press("Автобус, поезд…");
+      assert.equal(await s.page.$(seats), null);
+      await s.fill(s.hinted("Например: Шкода Пети"), "Поезд Женева → Безансон");
+      await s.fill(s.hinted("багажник на крыше"), "~3 ч 20 мин");
+      await save(s);
+      await closed(s);
+      await s.waitForText("Транспорт · 2", "другое · без мест · ~3 ч 20 мин");
+
+      // Правка: окно с данными шаблона, машина становится «другим».
+      await s.press("Изменить", "Шкода Пети");
+      await s.waitForText("Изменить шаблон транспорта");
+      assert.equal(await s.value(seats), "5");
+      await s.fill(s.hinted("Например: Шкода Пети"), "Автобус");
+      await s.press("Автобус, поезд…");
+      await save(s);
+      await closed(s);
+      await s.waitForText("другое · без мест · багажник на крыше");
+
+      await s.press("Удалить", "Автобус");
+      await s.waitForText("Транспорт · 1");
+      await s.press("Удалить", "Поезд Женева → Безансон");
+      await s.waitForText("Пока нет шаблонов транспорта");
+    });
+    assert.deepEqual((await owner.get("/api/transport-templates")).json, []);
+  });
 });
 
 describe("окна", () => {
@@ -384,6 +488,7 @@ describe("окна", () => {
       await withScreen({ client: owner, phone }, async (s) => {
         await s.open();
         await s.press("Шаблоны");
+        await s.press("Изменить");
         await s.press("Изменить", "Длинный");
         await s.page.waitForSelector(modal);
         await reachesBothEnds(s, `${modal} h2`, s.control("Добавить вещь"));
