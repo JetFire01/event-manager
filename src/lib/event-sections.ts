@@ -2,6 +2,7 @@
 // Порядок — порядок в полосе навигации.
 export const EVENT_SECTIONS = [
   { slug: "overview", labelKey: "section.overview" },
+  { slug: "packing", labelKey: "section.packing" },
   { slug: "participants", labelKey: "section.participants" },
   { slug: "dates", labelKey: "section.dates" },
   { slug: "transport", labelKey: "section.transport" },

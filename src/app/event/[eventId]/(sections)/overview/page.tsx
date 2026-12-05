@@ -29,6 +29,7 @@ export default function OverviewPage() {
           code={event.code}
           hasPassword={event.hasPassword}
           canEdit={user.userId === event.createdBy}
+          archived={!!event.archivedAt}
           onChanged={refresh}
         />
         {data && (

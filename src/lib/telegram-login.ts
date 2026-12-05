@@ -37,6 +37,37 @@ export type ConfirmResult =
   | { ok: true; nickname: string; linked: boolean }
   | { ok: false; reason: "not_found" | "expired" | "already_used" | "telegram_taken" };
 
+// @username в Telegram уникален: если он висит на другом аккаунте,
+// значит там он устарел (человек сменил username) — снимаем.
+async function releaseUsername(telegramId: string, telegramUsername: string | null) {
+  if (!telegramUsername) return;
+  await prisma.user.updateMany({
+    where: { telegramUsername, NOT: { telegramId } },
+    data: { telegramUsername: null },
+  });
+}
+
+const usernameOf = (from: TgUser) => (from.username ? from.username.toLowerCase() : null);
+
+// Пользователь с этим Telegram: находим или создаём. Нужен при входе на сайте и когда
+// человек приходит в тусовку по ссылке-приглашению прямо в боте.
+export async function ensureTelegramUser(from: TgUser) {
+  const telegramId = String(from.id);
+  const telegramUsername = usernameOf(from);
+  await releaseUsername(telegramId, telegramUsername);
+  const existing = await prisma.user.findUnique({ where: { telegramId } });
+  const user = existing
+    ? await prisma.user.update({
+        where: { id: existing.id },
+        data: { telegramUsername },
+      })
+    : await prisma.user.create({
+        data: { nickname: tgDisplayName(from), telegramId, telegramUsername },
+      });
+  await applyInvites(user.id, telegramUsername);
+  return user;
+}
+
 // Вызывается ботом, когда пользователь нажал «Подтвердить».
 export async function confirmTelegramLogin(
   token: string,
@@ -47,21 +78,12 @@ export async function confirmTelegramLogin(
   if (login.status !== "pending") return { ok: false, reason: "already_used" };
   if (login.expiresAt < new Date()) return { ok: false, reason: "expired" };
 
-  const telegramId = String(from.id);
-  const telegramUsername = from.username ? from.username.toLowerCase() : null;
-  const existing = await prisma.user.findUnique({ where: { telegramId } });
-
-  // @username в Telegram уникален: если он висит на другом аккаунте,
-  // значит там он устарел (человек сменил username) — снимаем.
-  if (telegramUsername) {
-    await prisma.user.updateMany({
-      where: { telegramUsername, NOT: { telegramId } },
-      data: { telegramUsername: null },
-    });
-  }
-
   // Привязка Telegram к уже существующему аккаунту.
   if (login.linkUserId) {
+    const telegramId = String(from.id);
+    const telegramUsername = usernameOf(from);
+    await releaseUsername(telegramId, telegramUsername);
+    const existing = await prisma.user.findUnique({ where: { telegramId } });
     if (existing && existing.id !== login.linkUserId) {
       await prisma.telegramLogin.update({
         where: { id: token },
@@ -82,16 +104,7 @@ export async function confirmTelegramLogin(
   }
 
   // Обычный вход: находим пользователя по Telegram или создаём нового.
-  const user = existing
-    ? await prisma.user.update({
-        where: { id: existing.id },
-        data: { telegramUsername },
-      })
-    : await prisma.user.create({
-        data: { nickname: tgDisplayName(from), telegramId, telegramUsername },
-      });
-
-  await applyInvites(user.id, telegramUsername);
+  const user = await ensureTelegramUser(from);
   await prisma.telegramLogin.update({
     where: { id: token },
     data: { status: "confirmed", userId: user.id },

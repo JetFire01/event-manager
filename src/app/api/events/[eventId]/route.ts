@@ -21,6 +21,7 @@ export async function GET(
   const activity = await eventLastActivity(eventId);
   const event = await prisma.event.findUnique({
     where: { id: eventId },
+    omit: { chatId: true }, // общий чат в Telegram — служебное, наружу не отдаём
     include: {
       blocks: {
         orderBy: { sortOrder: "asc" },
@@ -113,6 +114,7 @@ export async function PATCH(
 
   const event = await prisma.event.update({
     where: { id: eventId },
+    omit: { chatId: true },
     data: {
       ...(body.title && { title: body.title.trim() }),
       ...(body.description !== undefined && {

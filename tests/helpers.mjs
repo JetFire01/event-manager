@@ -33,6 +33,8 @@ export async function waitFor(what, fn, timeoutMs = 10_000) {
 // Поддельный Telegram Bot API.
 class FakeTelegram {
   messages = [];
+  calls = []; // все вызовы, кроме getUpdates: { method, params }
+  kickedFrom = new Set(); // чаты, откуда бота удалили: sendMessage туда — 403
   documents = [];
   documentMode = "ok"; // "fail" — Telegram отказывает, "drop" — обрыв связи
   #updates = [];
@@ -91,6 +93,7 @@ class FakeTelegram {
     }
 
     const params = JSON.parse(body.toString() || "{}");
+    if (method !== "getUpdates") this.calls.push({ method, params });
     if (method === "getMe") return ok({ id: 1, is_bot: true, username: "test_bot" });
     if (method === "getUpdates") {
       const pending = () => this.#updates.filter((u) => u.update_id >= (params.offset || 0));
@@ -104,6 +107,9 @@ class FakeTelegram {
       return ok(this.#updates);
     }
     if (method === "sendMessage") {
+      if (this.kickedFrom.has(String(params.chat_id))) {
+        return reply({ ok: false, error_code: 403, description: "Forbidden: bot was kicked from the group chat" });
+      }
       this.messages.push(params);
       return ok({ message_id: this.messages.length, chat: { id: params.chat_id } });
     }
@@ -245,6 +251,7 @@ export async function createApp() {
           APP_URL: base,
           BACKUP_FIRST_CHECK_MS: "3600000",
           LIFECYCLE_FIRST_CHECK_MS: "3600000", // архив и напоминания — только где тест просит
+          REMINDER_HOURS: "0-24", // тесты идут в любое время суток
           OPEN_METEO_BASE: weather.url,
           ...env,
         },
@@ -318,6 +325,11 @@ export async function createApp() {
   });
   process.on("exit", () => app.proc?.kill("SIGKILL"));
   return app;
+}
+
+// Сообщение боту от человека: в личке (chat — его id) или в группе.
+export function say(app, person, text, chat = { id: person.id, type: "private" }) {
+  app.telegram.push({ message: { message_id: app.telegram.calls.length + 1, from: person, chat, text } });
 }
 
 export async function createEvent(client, data = {}) {

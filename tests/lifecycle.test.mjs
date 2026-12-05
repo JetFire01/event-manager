@@ -5,6 +5,11 @@ import { before, describe, test } from "node:test";
 import {
   addDays,
   archiveDue,
+  daysUntil,
+  packReminderDue,
+  surveyReminderDue,
+  surveyReminderText,
+  withinHours,
   eventEnd,
   eventPlace,
   eventStart,
@@ -13,7 +18,7 @@ import {
   reminderText,
 } from "../src/lib/lifecycle.ts";
 import { createBrowser } from "./browser.mjs";
-import { addBlock, addItem, createApp, createEvent, people, sleep, waitFor } from "./helpers.mjs";
+import { addBlock, addItem, createApp, createEvent, people, say, sleep, waitFor } from "./helpers.mjs";
 
 const dated = (config, event = {}) => ({ ...event, blocks: [{ type: "date_place", config: JSON.stringify(config) }] });
 
@@ -62,6 +67,33 @@ describe("даты тусовки", () => {
   });
 });
 
+describe("напоминания перед тусовкой", () => {
+  test("опросник — за 3 дня и меньше, сборы — накануне, только днём", () => {
+    assert.equal(daysUntil("2027-07-06", "2027-07-03"), 3);
+    assert.deepEqual(
+      ["2027-07-02", "2027-07-03", "2027-07-05", "2027-07-06"].map((d) => surveyReminderDue("2027-07-06", d)),
+      [false, true, true, false]
+    );
+    assert.deepEqual(
+      ["2027-07-04", "2027-07-05", "2027-07-06"].map((d) => packReminderDue("2027-07-06", d)),
+      [false, true, false]
+    );
+    const at = (h) => new Date(2027, 6, 1, h, 30);
+    assert.deepEqual([9, 10, 21, 22].map((h) => withinHours(at(h))), [false, true, true, false]);
+    assert.equal(withinHours(at(3), "0-24"), true);
+  });
+
+  test("текст про опросник", () => {
+    const event = { id: "ev1", title: "Сплав" };
+    assert.equal(
+      surveyReminderText(event, 3, "https://t.example/"),
+      "До тусовки «Сплав» осталось 3 дня, а опросник ещё не заполнен. Ответь на него — так все узнают, " +
+        "когда ты едешь и что берёшь.\nhttps://t.example/event/ev1/survey"
+    );
+    assert.match(surveyReminderText(event, 1), /^Тусовка «Сплав» уже завтра, а опросник/);
+  });
+});
+
 // Фоновая задача на сервере: проверка раз в секунду.
 const app = await createApp();
 const withScreen = await createBrowser(app);
@@ -86,6 +118,14 @@ async function trip(title, startDate, endDate, ...others) {
   return event;
 }
 const getEvent = async (client, event) => (await client.get(event.url)).json;
+const about = (title, chat) =>
+  app.telegram.messages.filter((m) => String(m.chat_id) === String(chat) && String(m.text).includes(`«${title}»`));
+const chatLinked = async (event) => (await owner.get(`${event.url}/telegram`)).json.chatLinked;
+// Подключает тусовку к групповому чату от имени Ани.
+async function linkChat(event, chatId) {
+  say(app, people.anna, `/link ${event.code}`, { id: chatId, type: "group", title: "Друзья" });
+  await waitFor("чат подключён", () => chatLinked(event));
+}
 const idOf = async (client) => (await client.me()).userId;
 
 describe("архив", () => {
@@ -160,11 +200,10 @@ describe("напоминание о долгах", () => {
     }
     // Борис уже перевёл свою долю — ему не пишем.
     assert.equal((await boris.post(`${event.url}/transfers`, { toUserId: ownerId, amount: 300 })).status, 201);
+    await linkChat(event, -800);
     await setDates(event, ago(3), ago(1));
     await setDates(old, ago(12), ago(10));
 
-    const about = (title, chat) =>
-      app.telegram.messages.filter((m) => String(m.chat_id) === String(chat) && String(m.text).includes(`«${title}»`));
     const [message] = await waitFor("напоминание Ане", () => about("Вчерашний сплав", people.anna.id).length && about("Вчерашний сплав", people.anna.id));
     assert.match(message.text, /Осталось перевести:\n• Owner — 300/);
     assert.ok(message.text.endsWith(`${app.base}/event/${event.id}/money`), message.text);
@@ -175,6 +214,73 @@ describe("напоминание о долгах", () => {
     assert.equal(about("Вчерашний сплав", people.owner.id).length, 0);
     // Тусовка закончилась больше недели назад — про неё не пишем.
     assert.equal(about("Давний сплав с долгами", people.anna.id).length, 0);
+
+    // В общий чат — кто кому переводит, один раз.
+    const chat = about("Вчерашний сплав", -800).filter((m) => /закончилась/.test(m.text));
+    assert.equal(chat.length, 1);
+    assert.match(chat[0].text, /^Тусовка «Вчерашний сплав» закончилась. Кто кому переводит:\n• Аня → Owner: 300\n/);
+  });
+});
+
+describe("напоминания перед тусовкой", () => {
+  test("за 3 дня — тем, кто не заполнил опросник, и сводка в общий чат", async () => {
+    const event = await trip("Сплав по реке", "", "", anna, boris);
+    const { blocks } = await getEvent(anna, event);
+    const transport = blocks.find((b) => b.type === "transport").id;
+    const answered = await anna.put(`${event.url}/responses`, { blockId: transport, response: { seats: 0 } });
+    assert.equal(answered.status, 200, answered.text);
+    assert.equal((await boris.put(`${event.url}/responses`, { attending: "no" })).status, 200);
+    await linkChat(event, -600);
+    await setDates(event, addDays(today, 3), addDays(today, 5));
+
+    const [message] = await waitFor("напоминание организатору", () => {
+      const found = about("Сплав по реке", people.owner.id);
+      return found.length && found;
+    });
+    assert.match(message.text, /^До тусовки «Сплав по реке» осталось 3 дня, а опросник ещё не заполнен/);
+    assert.ok(message.text.endsWith(`${app.base}/event/${event.id}/survey`), message.text);
+    const summaries = () => about("Сплав по реке", -600).filter((m) => m.text.startsWith("📋"));
+    const [summary] = await waitFor("сводка в чат", () => summaries().length && summaries());
+    assert.match(summary.text, /^📋 «Сплав по реке» · .* · Селигер\n\nЕдут \(2\): Owner, Аня\nНе едут: Борис/);
+
+    await sleep(2500); // ещё пара проверок — повторов нет
+    assert.equal(about("Сплав по реке", people.owner.id).length, 1);
+    assert.equal(summaries().length, 1);
+    assert.equal(about("Сплав по реке", people.anna.id).length, 0, "Аня заполнила опросник");
+    assert.equal(about("Сплав по реке", people.boris.id).length, 0, "Борис не едет");
+  });
+
+  test("накануне — что не упаковано; бота удалили из чата — чат отключается", async () => {
+    const event = await trip("Поход на Ладогу", "", "", anna, boris);
+    const annaId = await idOf(anna);
+    const { blocks } = await getEvent(owner, event);
+    const gear = blocks.find((b) => b.type === "equipment").id;
+    const pot = await addItem(owner, event, gear, "Котелок");
+    const tent = await addItem(owner, event, gear, "Палатка");
+    for (const item of [pot, tent]) {
+      const res = await anna.post(`${event.url}/claims`, { blockItemId: item, claimType: "bring" });
+      assert.ok(res.status < 300, res.text);
+    }
+    assert.ok((await anna.post(`${event.url}/claims`, { blockItemId: tent, claimType: "packed" })).status < 300);
+    const food = blocks.find((b) => b.type === "food").id;
+    await addItem(owner, event, food, "Хлеб", { buyerUserId: annaId });
+    await linkChat(event, -700);
+    app.telegram.kickedFrom.add("-700");
+    await setDates(event, addDays(today, 1), addDays(today, 2));
+
+    const pack = await waitFor("напоминание про вещи", () =>
+      about("Поход на Ладогу", people.anna.id).find((m) => m.text.startsWith("Завтра"))
+    );
+    assert.match(pack.text, /Не забудь взять:\n• Котелок\n/);
+    assert.match(pack.text, /Ещё купить:\n• Хлеб\n/);
+    assert.doesNotMatch(pack.text, /Палатка/);
+    assert.ok(pack.text.endsWith(`${app.base}/event/${event.id}/packing`), pack.text);
+    await waitFor("чат отключён", async () => !(await chatLinked(event)));
+
+    await sleep(2500);
+    const packs = (id) => about("Поход на Ладогу", id).filter((m) => m.text.startsWith("Завтра"));
+    assert.equal(packs(people.anna.id).length, 1);
+    assert.equal(packs(people.boris.id).length, 0, "у Бориса ничего нет");
   });
 });
 

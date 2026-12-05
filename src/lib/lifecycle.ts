@@ -82,3 +82,46 @@ export function reminderText(
     `Когда переведёшь, нажми «Я перевёл» в разделе «Деньги».${link}`
   );
 }
+
+// ---------- Перед тусовкой ----------
+
+// За сколько дней до начала напоминаем про опросник (и присылаем сводку в общий чат).
+export const SURVEY_REMINDER_DAYS = 3;
+
+// Сколько дней от today до date (обе — YYYY-MM-DD).
+export function daysUntil(date: string, today: string): number {
+  return Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+}
+
+export const surveyReminderDue = (start: string, today: string) => {
+  const left = daysUntil(start, today);
+  return left >= 1 && left <= SURVEY_REMINDER_DAYS;
+};
+
+// Вещи — только накануне: если сервер в этот день лежал, напоминания не будет.
+export const packReminderDue = (start: string, today: string) => daysUntil(start, today) === 1;
+
+// Бот пишет людям только днём: REMINDER_HOURS="10-22" — с 10:00 до 22:00 по часам сервера.
+export function withinHours(now: Date, spec?: string): boolean {
+  const match = /^(\d{1,2})-(\d{1,2})$/.exec((spec ?? "").trim());
+  const [from, to] = match ? [Number(match[1]), Number(match[2])] : [10, 22];
+  const hour = now.getHours();
+  return from <= hour && hour < to;
+}
+
+function days(n: number): string {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return "день";
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "дня";
+  return "дней";
+}
+
+export function surveyReminderText(event: { id: string; title: string }, daysLeft: number, appUrl?: string): string {
+  const when =
+    daysLeft <= 1
+      ? `Тусовка «${event.title}» уже завтра`
+      : `До тусовки «${event.title}» осталось ${daysLeft} ${days(daysLeft)}`;
+  const link = appUrl ? `\n${appUrl.replace(/\/$/, "")}/event/${event.id}/survey` : "";
+  return `${when}, а опросник ещё не заполнен. Ответь на него — так все узнают, когда ты едешь и что берёшь.${link}`;
+}

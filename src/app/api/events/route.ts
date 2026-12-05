@@ -16,6 +16,7 @@ export async function GET() {
   const events = await prisma.event.findMany({
     where: { participants: { some: { userId: user.userId } } },
     orderBy: { createdAt: "desc" },
+    omit: { chatId: true }, // общий чат в Telegram — служебное, наружу не отдаём
     include: {
       _count: { select: { participants: true } },
     },

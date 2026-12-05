@@ -43,6 +43,12 @@ model Event {
   keepActive   Boolean  @default(false)
   // Бот напомнил должникам (один раз, на следующий день после окончания).
   debtReminderSentAt DateTime?
+  // Напоминания перед тусовкой: дата начала, к которой они уже отправлены (если даты
+  // сдвинут, бот напомнит заново). Опросник — за 3 дня, вещи — накануне.
+  surveyReminderFor String?
+  packReminderFor   String?
+  // Общий чат компании в Telegram (/link <номер>): туда бот присылает сводку.
+  chatId       String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -54,6 +60,7 @@ model Event {
   eventType    EventTemplate? @relation(fields: [eventTypeId], references: [id], onDelete: SetNull)
 
   @@index([eventTypeId])
+  @@index([chatId])
 }
 
 model EventTemplate {
