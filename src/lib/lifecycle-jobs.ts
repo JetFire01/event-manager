@@ -86,7 +86,7 @@ async function remindSurvey(eventId: string, daysLeft: number) {
   if (!event) return;
   const text = surveyReminderText(event, daysLeft, process.env.APP_URL);
   for (const p of event.participants) {
-    if (p.attending === "no" || p.surveyResponses.length || !p.user.telegramId) continue;
+    if (p.attending === "no" || p.surveyDoneAt || !p.user.telegramId) continue;
     await sendPrivate(p.user.telegramId, text);
   }
   if (event.chatId) await postToChat(event.chatId, summaryFor(event));

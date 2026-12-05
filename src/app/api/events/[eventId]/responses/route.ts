@@ -19,16 +19,18 @@ export async function PUT(
   if (archived) return archived;
 
   const body = await request.json();
-  const { blockId, response, attending, arrivalDay, expectedVersion } = body;
+  const { blockId, response, attending, arrivalDay, expectedVersion, surveyDone } = body;
 
   if (
-    (attending !== undefined && typeof attending !== "string") ||
+    (attending !== undefined && !["yes", "no", "unknown"].includes(attending)) ||
+    (surveyDone !== undefined && surveyDone !== true) ||
     (arrivalDay !== undefined && arrivalDay !== null && !Number.isInteger(arrivalDay))
   ) {
     return NextResponse.json({ error: "Некорректный ответ" }, { status: 400 });
   }
 
-  if (attending !== undefined || arrivalDay !== undefined) {
+  // surveyDone — нажали «Сохранить ответы» в опроснике: больше он не показывается.
+  if (attending !== undefined || arrivalDay !== undefined || surveyDone) {
     await prisma.participant.update({
       where: {
         eventId_userId: { eventId, userId: user.userId },
@@ -36,6 +38,7 @@ export async function PUT(
       data: {
         ...(attending !== undefined && { attending }),
         ...(arrivalDay !== undefined && { arrivalDay }),
+        ...(surveyDone && { surveyDoneAt: new Date(), surveyOpenedAt: new Date() }),
       },
     });
   }

@@ -193,6 +193,8 @@ describe("мои вещи", () => {
     assert.equal(await packedOnSite(), true);
 
     // На сайте — тот же список; отметка из бота уже стоит.
+    // Первый заход открыл бы опросник — он уже позади.
+    assert.equal((await anna.post(`${event.url}/visit`)).status, 200);
     await withScreen({ client: anna }, async (s) => {
       await s.open(`/event/${event.id}/packing`);
       await s.waitForText("Мои вещи", "Упаковано 1 из 3", "Котелок", "у каждого своё", "Хлеб", "не куплено");

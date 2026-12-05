@@ -12,6 +12,30 @@ before(async () => {
   gosha = await app.login(people.gosha);
 });
 
+test("даты и место из окна создания попадают в раздел «Даты»", async () => {
+  const created = await createEvent(owner, {
+    title: "Сплав с датами",
+    datePlace: { startDate: "2027-07-06", startTime: "", endDate: "2027-07-08", endTime: "18:00", place: "  Вуокса " },
+  });
+  const { blocks } = (await owner.get(created.url)).json;
+  assert.deepEqual(JSON.parse(blocks.find((b) => b.type === "date_place").config), {
+    startDate: "2027-07-06",
+    endDate: "2027-07-08",
+    endTime: "18:00",
+    place: "Вуокса",
+  });
+  for (const [datePlace, error] of [
+    [{ startDate: "2027-07-08", endDate: "2027-07-06" }, "Конец раньше начала"],
+    [{ startDate: "6 июля" }, "Некорректные даты или место"],
+    [{ place: 5 }, "Некорректные даты или место"],
+    ["завтра", "Некорректные даты или место"],
+  ]) {
+    const res = await owner.post("/api/events", { title: "Неудачная", datePlace });
+    assert.equal(res.status, 400, JSON.stringify(datePlace));
+    assert.equal(res.json.error, error);
+  }
+});
+
 test("создание тусовки с приглашениями", async () => {
   event = await createEvent(owner, {
     startDate: "2026-12-05",
@@ -49,6 +73,7 @@ const closedRoutes = [
   ["PATCH", "/blocks/any/items", {}],
   ["DELETE", "/blocks/any/items"],
   ["PUT", "/responses", { attending: "yes" }],
+  ["POST", "/visit"],
   ["POST", "/claims", { blockItemId: "any", claimType: "bring" }],
   ["DELETE", "/claims?claimId=any"],
   ["POST", "/purchases", {}],
@@ -111,6 +136,33 @@ test("опросник сохраняется, устаревшая версия
   assert.equal(stale.status, 409);
   const fresh = await anna.put(`${event.url}/responses`, { blockId, response, expectedVersion: 1 });
   assert.equal(fresh.status, 200);
+});
+
+test("опросник: первый заход и «Сохранить ответы»", async () => {
+  const created = await createEvent(owner, { title: "Первый заход" });
+  assert.equal((await anna.post("/api/events/join", { code: created.code })).status, 201);
+  const visit = () => anna.post(`${created.url}/visit`);
+  const lastActivity = async () => (await owner.get(created.url)).json.lastActivity;
+  const before = await lastActivity();
+  await sleep(5);
+  assert.deepEqual((await visit()).json, { firstVisit: true, surveyDone: false });
+  // Второй заход — уже не первый; сам заход «последнюю активность» не сдвигает.
+  assert.deepEqual((await visit()).json, { firstVisit: false, surveyDone: false });
+  assert.equal(await lastActivity(), before);
+
+  for (const body of [{ surveyDone: false }, { surveyDone: "yes" }, { attending: "maybe" }]) {
+    const res = await anna.put(`${created.url}/responses`, body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+  }
+  assert.equal((await anna.put(`${created.url}/responses`, { surveyDone: true })).status, 200);
+  assert.deepEqual((await visit()).json, { firstVisit: false, surveyDone: true });
+  const { participants } = (await owner.get(created.url)).json;
+  const me = participants.find((p) => p.user.nickname === "Аня");
+  assert.ok(me.surveyDoneAt);
+  // Ответ без «Сохранить ответы» (например, «Еду» в «Обзоре») опросник не закрывает.
+  assert.equal((await owner.put(`${created.url}/responses`, { attending: "yes" })).status, 200);
+  assert.deepEqual((await owner.post(`${created.url}/visit`)).json, { firstVisit: true, surveyDone: false });
+  assert.equal((await owner.del(created.url)).status, 200);
 });
 
 test("снаряжение: чужую заявку снимает только её автор или создатель", async () => {

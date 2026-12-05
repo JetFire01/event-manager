@@ -80,7 +80,7 @@ export default function ParticipantsPage() {
 function ParticipantRow({ p, balance, lang }: { p: EventParticipant; balance: number; lang: Lang }) {
   const s = status(p);
   const dot = { yes: "bg-positive", no: "bg-text-tertiary", unknown: "bg-notice" }[s];
-  const filled = p.surveyResponses.length > 0;
+  const filled = !!p.surveyDoneAt; // нажал «Сохранить ответы»
   const rounded = Math.round(balance);
   return (
     <div className="ml-5 pr-5 py-[11px] grid grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1.2fr)_96px] gap-4 items-center border-t border-border-light">

@@ -33,7 +33,8 @@ export interface Vehicle {
   notes: string;
   driverId: string;
   driverName: string;
-  passengers: { id: string; nickname: string }[];
+  claimType: string; // какой заявкой записываются на эту сторону
+  passengers: { id: string; nickname: string; claimId: string }[];
   seats: number; // всего мест вместе с водителем (только машины)
   taken: number; // занято вместе с водителем
   data: Record<string, unknown>;
@@ -72,7 +73,9 @@ export function vehicles(event: TransportEvent): Vehicle[] {
       const seats = isCar ? passengerSeats(data) + 1 : 0;
       const legs = seatLegs(data);
       return legs.map((leg) => {
-        const passengers = item.claims.filter((c) => c.claimType === leg.claimType).map((c) => c.user);
+        const passengers = item.claims
+          .filter((c) => c.claimType === leg.claimType)
+          .map((c) => ({ ...c.user, claimId: c.id }));
         return {
           id: item.id,
           name: item.name,
@@ -85,6 +88,7 @@ export function vehicles(event: TransportEvent): Vehicle[] {
           notes: str(data.notes),
           driverId,
           driverName,
+          claimType: leg.claimType,
           passengers,
           seats,
           taken: isCar ? passengers.length + 1 : passengers.length,

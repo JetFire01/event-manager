@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useAuth } from "@/hooks/useAuth";
 import { EventParticipant, useEventDetails } from "@/components/event/EventContext";
 import {
   EditRow,
@@ -21,7 +22,8 @@ import { Segmented } from "@/components/ui/Segmented";
 import { Sheet, SheetGroup } from "@/components/ui/Sheet";
 import { plural, t, useLang } from "@/lib/i18n";
 import { formatAmount, formatDateRange } from "@/lib/overview";
-import { buildTransport, Direction, transportItems, Vehicle } from "@/lib/transport";
+import { buildTransport, Direction, transportItems, Vehicle, vehicles } from "@/lib/transport";
+import { eventApi, parseJson, saveMyResponse } from "@/lib/event-api";
 import { compact, num, numText, payerId, payerName, str, toNumber, withPayer } from "@/lib/items";
 
 type Lang = "ru" | "en";
@@ -35,6 +37,7 @@ const backWhen = (v: Vehicle, lang: Lang) =>
 export default function TransportPage() {
   const { lang } = useLang();
   const { event } = useEventDetails();
+  const { user } = useAuth();
   const [editing, setEditing] = useState(false);
   const [direction, setDirection] = useState<Direction>("there");
   const [date, setDate] = useState("");
@@ -100,7 +103,57 @@ export default function TransportPage() {
 
   const view = buildTransport(event, direction, date);
   const missing = view.withoutSeat.reduce((s, g) => s + g.names.length, 0);
-  const ownWayCount = view.others.reduce((s, v) => s + v.passengers.length, 0) + view.ownWay.length;
+  const me = user?.userId ?? "";
+  const myParticipant = event.participants.find((p) => p.userId === me);
+  const myAnswer = block && myParticipant?.surveyResponses.find((r) => r.blockId === block.id);
+  const myResponse = parseJson(myAnswer?.response);
+  const iGoMyself = myResponse.mode === "self";
+  // В эту сторону я уже в каком-то транспорте (пассажиром или за рулём).
+  const seated = vehicles(event).some(
+    (v) => v.direction === direction && (v.driverId === me || v.passengers.some((p) => p.id === me))
+  );
+  const canGoMyself = !!myParticipant && myParticipant.attending !== "no" && (!seated || iGoMyself);
+  const pill = "flex-none px-3.5 py-1 rounded-full text-[13px] font-semibold disabled:opacity-40";
+
+  // «Поеду» / «Не поеду»: запись на эту сторону транспорта.
+  function seatButton(v: Vehicle) {
+    if (!event || v.driverId === me) return null;
+    const mine = v.passengers.find((p) => p.id === me);
+    if (mine) {
+      return (
+        <button
+          type="button"
+          onClick={() => actions.run(() => eventApi.unclaim(event.id, mine.claimId))}
+          className={`${pill} bg-border-light text-text-primary`}
+        >
+          {t("transport.leave", lang)}
+        </button>
+      );
+    }
+    const full = v.isCar && v.taken >= v.seats;
+    return (
+      <button
+        type="button"
+        disabled={full}
+        onClick={() => actions.run(() => eventApi.claim(event.id, v.id, v.claimType))}
+        className={`${pill} bg-accent-soft text-accent`}
+      >
+        {full ? t("transport.full", lang) : t("transport.join", lang)}
+      </button>
+    );
+  }
+
+  // «Доберусь сам» — тот же ответ, что «Своим ходом» в опроснике.
+  async function toggleMyself() {
+    if (!event || !block) return;
+    const response = { ...myResponse, mode: iGoMyself ? "passenger" : "self" };
+    await actions.run(async () => {
+      const res = await saveMyResponse(event.id, block.id, response, myAnswer?.version ?? 0);
+      return res.ok ? { ok: true } : { ok: false, error: res.current ? t("section.conflict", lang) : res.error };
+    });
+  }
+
+  const riders = (v: Vehicle) => v.passengers.map((p) => p.nickname).join(", ") || t("transport.nobodyYet", lang);
 
   return (
     <>
@@ -129,6 +182,7 @@ export default function TransportPage() {
           ]}
         />
       </div>
+      {actions.error && <ErrorText>{actions.error}</ErrorText>}
 
       {missing > 0 && (
         <NoticeBar title={`${t("transport.noSeat", lang)} · ${missing}`}>
@@ -154,29 +208,60 @@ export default function TransportPage() {
           >
             <Row label={t("transport.start", lang)}>{joined(v.place, when(v, lang)) || "—"}</Row>
             {v.driverName && <Row label={t("transport.driver", lang)}>{v.driverName}</Row>}
-            <Row label={t("transport.riding", lang)}>
-              {v.passengers.map((p) => p.nickname).join(", ") || t("transport.nobodyYet", lang)}
-            </Row>
             {v.notes && <Row label={t("transport.notes", lang)}>{v.notes}</Row>}
+            <ActionRow label={t("transport.riding", lang)} sub={riders(v)}>
+              {seatButton(v)}
+            </ActionRow>
           </ItemCard>
         );
       })}
 
-      {ownWayCount > 0 && (
-        <Group label={`${t("transport.ownWay", lang)} · ${ownWayCount}`}>
+      {/* Автобус, электричка, поезд — каждый едет по своему билету, мест не считаем. */}
+      {view.others.length > 0 && (
+        <Group label={`${t("transport.others", lang)} · ${view.others.length}`}>
           {view.others.map((v) => (
-            <Row key={v.id} label={[v.name, when(v, lang)].filter(Boolean).join(", ")} sub={v.notes || undefined}>
-              {v.passengers.map((p) => p.nickname).join(", ") || "—"}
-            </Row>
+            <ActionRow
+              key={v.id}
+              label={[v.name, joined(v.place, when(v, lang))].filter(Boolean).join(", ")}
+              sub={[v.notes, `${t("transport.riding", lang)}: ${riders(v)}`].filter(Boolean).join(" · ")}
+            >
+              {seatButton(v)}
+            </ActionRow>
           ))}
-          {view.ownWay.length > 0 && <Row label={t("transport.byThemselves", lang)}>{view.ownWay.join(", ")}</Row>}
         </Group>
       )}
 
-      {view.cars.length === 0 && ownWayCount === 0 && missing === 0 && (
-        <EmptyCard>{t("transport.empty", lang)}</EmptyCard>
+      {view.cars.length === 0 && view.others.length === 0 && <EmptyCard>{t("transport.empty", lang)}</EmptyCard>}
+
+      {(view.ownWay.length > 0 || canGoMyself) && (
+        <Group label={`${t("transport.ownWay", lang)} · ${view.ownWay.length}`}>
+          <ActionRow label={t("transport.byThemselves", lang)} sub={view.ownWay.join(", ") || t("transport.nobodyYet", lang)}>
+            {canGoMyself && (
+              <button
+                type="button"
+                onClick={toggleMyself}
+                className={`${pill} ${iGoMyself ? "bg-border-light text-text-primary" : "bg-accent-soft text-accent"}`}
+              >
+                {t(iGoMyself ? "transport.notMyself" : "transport.myself", lang)}
+              </button>
+            )}
+          </ActionRow>
+        </Group>
       )}
     </>
+  );
+}
+
+// Строка с кнопкой справа: название, подпись (кто едет) и «Поеду / Не поеду».
+function ActionRow({ label, sub, children }: { label: string; sub?: string; children?: React.ReactNode }) {
+  return (
+    <div className="ml-5 pr-5 py-2.5 flex items-center justify-between gap-4 border-t border-border-light first:border-t-0">
+      <span className="min-w-0">
+        <span className="block text-[15px] text-text-primary break-words">{label}</span>
+        {sub && <span className="block text-[13px] text-text-secondary break-words">{sub}</span>}
+      </span>
+      {children}
+    </div>
   );
 }
 

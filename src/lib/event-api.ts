@@ -3,7 +3,7 @@ export type ApiResult<T = unknown> = { ok: true; data: T } | { ok: false; error:
 
 export async function callApi<T = unknown>(
   url: string,
-  method: "POST" | "PATCH" | "DELETE",
+  method: "POST" | "PUT" | "PATCH" | "DELETE",
   body?: unknown
 ): Promise<ApiResult<T>> {
   const res = await fetch(url, {
@@ -35,7 +35,31 @@ export const eventApi = {
     callApi(`/api/events/${eventId}/transfers`, "POST", { toUserId, amount }),
   deleteTransfer: (eventId: string, transferId: string) =>
     callApi(`/api/events/${eventId}/transfers?transferId=${encodeURIComponent(transferId)}`, "DELETE"),
+  // Свой ответ «еду / не еду» (раньше — только в опроснике).
+  setAttending: (eventId: string, attending: "yes" | "no") =>
+    callApi(`/api/events/${eventId}/responses`, "PUT", { attending }),
 };
+
+// Свой ответ на раздел, как в опроснике. expectedVersion — версия, на которой основана правка
+// (0 — ответа ещё нет). Если ответ изменили параллельно — conflict и то, что сейчас на сервере.
+export async function saveMyResponse(
+  eventId: string,
+  blockId: string,
+  response: Record<string, unknown>,
+  expectedVersion: number
+): Promise<
+  | { ok: true; version: number }
+  | { ok: false; error: string; current?: { response: Record<string, unknown>; version: number } }
+> {
+  const res = await fetch(`/api/events/${eventId}/responses`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ blockId, response, expectedVersion }),
+  }).catch(() => null);
+  const data = await res?.json().catch(() => ({}));
+  if (res?.ok) return { ok: true, version: data.version };
+  return { ok: false, error: (data && data.error) || "", current: data?.current ?? undefined };
+}
 
 export function parseJson(json: string | null | undefined): Record<string, unknown> {
   try {

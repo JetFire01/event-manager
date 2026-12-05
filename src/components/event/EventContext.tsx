@@ -31,8 +31,9 @@ export interface EventParticipant {
   attending: string;
   arrivalDay: number | null;
   userId: string;
+  surveyDoneAt?: string | null; // нажал «Сохранить ответы» в опроснике
   user: { id: string; nickname: string; telegramUsername?: string | null };
-  surveyResponses: { blockId: string; response: string }[];
+  surveyResponses: { blockId: string; response: string; version?: number }[];
 }
 
 export interface EventDetails {

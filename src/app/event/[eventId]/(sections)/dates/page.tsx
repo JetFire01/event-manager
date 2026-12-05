@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "@/hooks/useAuth";
 import { useEventDetails } from "@/components/event/EventContext";
 import { Card, EmptyCard, ErrorText, Group, GroupLabel, Row, SectionHeader } from "@/components/event/Section";
 import { plural, t, useLang, serverError, type TranslationKey } from "@/lib/i18n";
 import { formatDateRange } from "@/lib/overview";
 import { addDays, buildPresence, Presence, PresenceDay } from "@/lib/presence";
-import { eventApi, parseJson } from "@/lib/event-api";
+import { eventApi, parseJson, saveMyResponse } from "@/lib/event-api";
 import { formatTemp, weatherKind, type Weather } from "@/lib/weather";
 
 type Lang = "ru" | "en";
@@ -27,6 +28,7 @@ function weekdayDate(date: string, lang: Lang) {
 export default function DatesPage() {
   const { lang } = useLang();
   const { event, refresh } = useEventDetails();
+  const { user } = useAuth();
   const [editing, setEditing] = useState(false);
   const presence = useMemo(() => (event ? buildPresence(event) : null), [event]);
   const title = t("section.dates", lang);
@@ -35,12 +37,16 @@ export default function DatesPage() {
   const block = event.blocks.find((b) => b.type === "date_place");
 
   if (editing && block) {
+    const me = event.participants.find((p) => p.userId === user?.userId);
+    const answer = me?.surveyResponses.find((r) => r.blockId === block.id);
+    const mine = { response: parseJson(answer?.response), version: answer?.version ?? 0 };
     return (
       <DatesEditor
-        key={block.config}
+        key={`${block.config}|${mine.version}`}
         eventId={event.id}
         blockId={block.id}
         config={parseJson(block.config)}
+        mine={me ? mine : null}
         title={title}
         onDone={async () => {
           await refresh();
@@ -327,17 +333,26 @@ function DatesEditor({
   eventId,
   blockId,
   config,
+  mine,
   title,
   onDone,
 }: {
   eventId: string;
   blockId: string;
   config: Record<string, unknown>;
+  // Свой ответ на «Даты» (когда приезжаю и уезжаю), как в опроснике; null — не участник.
+  mine: { response: Record<string, unknown>; version: number } | null;
   title: string;
   onDone: () => Promise<void>;
 }) {
   const { lang } = useLang();
   const s = (k: string) => (typeof config[k] === "string" ? (config[k] as string) : "");
+  const own = (r: Record<string, unknown>) => ({
+    startDate: typeof r.startDate === "string" ? r.startDate : "",
+    endDate: typeof r.endDate === "string" ? r.endDate : "",
+  });
+  const [myBase, setMyBase] = useState(mine);
+  const [my, setMy] = useState(own(mine?.response ?? {}));
   const [form, setForm] = useState({
     startDate: s("startDate"),
     startTime: s("startTime"),
@@ -352,12 +367,32 @@ function DatesEditor({
 
   async function done() {
     if (saving) return;
-    if (form.startDate && form.endDate && form.endDate < form.startDate) {
+    if (
+      (form.startDate && form.endDate && form.endDate < form.startDate) ||
+      (my.startDate && my.endDate && my.endDate < my.startDate)
+    ) {
       setError(t("dates.endBeforeStart", lang));
       return;
     }
     const changed = (Object.keys(form) as (keyof typeof form)[]).some((k) => form[k] !== s(k));
     setSaving(true);
+    const before = own(myBase?.response ?? {});
+    if (myBase && (my.startDate !== before.startDate || my.endDate !== before.endDate)) {
+      const res = await saveMyResponse(eventId, blockId, { ...myBase.response, ...my }, myBase.version);
+      if (!res.ok) {
+        setSaving(false);
+        if (res.current) {
+          // Ответ изменили в другом окне — показываем, что сейчас сохранено.
+          setMyBase(res.current);
+          setMy(own(res.current.response));
+          setError(t("section.conflict", lang));
+        } else {
+          setError(serverError(res.error, lang) || t("section.error", lang));
+        }
+        return;
+      }
+      setMyBase({ response: { ...myBase.response, ...my }, version: res.version });
+    }
     if (changed) {
       const res = await eventApi.updateConfig(eventId, blockId, { ...config, ...form });
       if (!res.ok) {
@@ -373,6 +408,31 @@ function DatesEditor({
     <>
       <SectionHeader title={title} editing onDone={done} />
       {error && <ErrorText>{error}</ErrorText>}
+      {myBase && (
+        <>
+          <Group label={t("dates.mine", lang)}>
+            <Row label={t("dates.myArrival", lang)}>
+              <input
+                type="date"
+                aria-label={t("dates.myArrival", lang)}
+                value={my.startDate}
+                onChange={(e) => setMy({ ...my, startDate: e.target.value })}
+                className={field}
+              />
+            </Row>
+            <Row label={t("dates.myLeaving", lang)}>
+              <input
+                type="date"
+                aria-label={t("dates.myLeaving", lang)}
+                value={my.endDate}
+                onChange={(e) => setMy({ ...my, endDate: e.target.value })}
+                className={field}
+              />
+            </Row>
+          </Group>
+          <p className="mx-5 -mt-1 text-[13px] text-text-secondary">{t("dates.mineHint", lang)}</p>
+        </>
+      )}
       <Group label={t("blockTitle.date_place", lang)}>
         <Row label={t("dates.start", lang)}>
           <span className="flex justify-end gap-2">

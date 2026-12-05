@@ -125,6 +125,8 @@ describe("прогноз в разделе «Даты»", () => {
   test("на странице: дни с погодой, а для далёкой тусовки — подсказка", async () => {
     const near = await trip("Скоро", { startDate: inDays(1), endDate: inDays(2), place: "Осташков" });
     const far = await trip("Нескоро", { startDate: inDays(40), endDate: inDays(41), place: "Осташков" });
+    // Первый заход открыл бы опросник — он уже позади.
+    for (const e of [near, far]) assert.equal((await owner.post(`${e.url}/visit`)).status, 200);
     await withScreen({ client: owner }, async (s) => {
       await s.open(`/event/${near.id}/dates`);
       await s.waitForText("Погода · Осташков, Тверская область, Россия", "Пасмурно", "+21° / −1°", "осадки 5%");

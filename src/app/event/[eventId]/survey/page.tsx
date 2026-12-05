@@ -16,6 +16,7 @@ import {
 import { MealCell, groupMenuItems } from "@/components/MenuBlock";
 import { passengerSeats, seatLegs, tentSpots } from "@/lib/seats";
 import { useLang, t, blockTitle } from "@/lib/i18n";
+import { useSurveyState } from "@/components/event/SurveyState";
 
 interface BlockData {
   id: string;
@@ -40,6 +41,7 @@ interface ParticipantData {
   attending: string;
   arrivalDay: number | null;
   userId: string;
+  surveyDoneAt?: string | null;
   surveyResponses: { blockId: string; response: string; version: number }[];
 }
 
@@ -57,6 +59,7 @@ export default function SurveyPage() {
   const eventId = params.eventId as string;
   const { user, isLoading } = useAuth();
   const { lang } = useLang();
+  const survey = useSurveyState();
   const [blocks, setBlocks] = useState<BlockData[]>([]);
   const [participants, setParticipants] = useState<
     EventInfo["participants"]
@@ -96,6 +99,11 @@ export default function SurveyPage() {
       const myParticipant = data.participants.find(
         (p) => p.user?.id === user?.userId
       );
+      // Опросник проходят один раз; дальше свои ответы правят в разделах «События».
+      if (myParticipant?.surveyDoneAt) {
+        router.replace(`/event/${eventId}/overview`);
+        return;
+      }
       if (myParticipant) {
         const dirty = dirtyRef.current;
         if (!dirty.has("attending")) setAttending(myParticipant.attending);
@@ -130,7 +138,7 @@ export default function SurveyPage() {
         }
       }
     }
-  }, [eventId, user?.userId]);
+  }, [eventId, user?.userId, router]);
 
   useEffect(() => {
     let cancelled = false;
@@ -240,6 +248,12 @@ export default function SurveyPage() {
     }
 
     dirtyRef.current.clear();
+    const done = await fetch(`/api/events/${eventId}/responses`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ surveyDone: true }),
+    }).catch(() => null);
+    if (done?.ok) survey.markDone();
     router.push(`/event/${eventId}/overview`);
   }
 
@@ -262,19 +276,6 @@ export default function SurveyPage() {
       method: "DELETE",
     });
     fetchData();
-  }
-
-  async function saveResponse(
-    blockId: string,
-    response: Record<string, unknown>
-  ) {
-    const r = await putResponse(blockId, response);
-    if (r.conflict) {
-      setConflictNotice(
-        t("survey.conflictData", lang)
-      );
-      return;
-    }
   }
 
   async function addBlockItem(
@@ -424,7 +425,6 @@ export default function SurveyPage() {
           onRemoveClaim={removeClaim}
           onAddItem={addBlockItem}
           onDeleteItem={(itemId) => removeBlockItem(block.id, itemId)}
-          onSaveResponse={saveResponse}
         />
       ))}
 
@@ -455,7 +455,6 @@ function BlockSurvey({
   onRemoveClaim,
   onAddItem,
   onDeleteItem,
-  onSaveResponse,
 }: {
   block: BlockData;
   allBlocks: BlockData[];
@@ -468,7 +467,6 @@ function BlockSurvey({
   onRemoveClaim: (claimId: string) => void;
   onAddItem: (blockId: string, name: string, data?: Record<string, unknown>) => Promise<void>;
   onDeleteItem: (itemId: string) => void;
-  onSaveResponse: (blockId: string, response: Record<string, unknown>) => Promise<void>;
 }) {
   const { lang } = useLang();
   const type = block.type;
@@ -508,13 +506,7 @@ function BlockSurvey({
 
   if (type === "food") {
     return (
-      <FoodBlockSurvey
-        block={block}
-        participants={participants}
-        response={response}
-        onUpdate={onUpdate}
-        onSaveResponse={onSaveResponse}
-      />
+      <FoodBlockSurvey block={block} participants={participants} />
     );
   }
 
@@ -1105,46 +1097,12 @@ function AlcoholBlockSurvey({
 function FoodBlockSurvey({
   block,
   participants,
-  response,
-  onUpdate,
-  onSaveResponse,
 }: {
   block: BlockData;
   participants: EventInfo["participants"];
-  response: Record<string, unknown>;
-  onUpdate: (key: string, value: unknown) => void;
-  onSaveResponse: (blockId: string, response: Record<string, unknown>) => Promise<void>;
 }) {
   const { lang } = useLang();
   const [expanded, setExpanded] = useState(false);
-  const savedWish = (response.wishes as string) || "";
-  const [wishOpen, setWishOpen] = useState(false);
-  const [wishDraft, setWishDraft] = useState(savedWish);
-  const [wishSaving, setWishSaving] = useState(false);
-
-  function openWishForm() {
-    setWishDraft(savedWish);
-    setWishOpen(true);
-  }
-
-  function cancelWishForm() {
-    setWishOpen(false);
-    setWishDraft(savedWish);
-  }
-
-  async function submitWish() {
-    if (wishSaving) return;
-    setWishSaving(true);
-    const text = wishDraft.trim();
-    // Update local state so it merges with other in-flight responses for this block
-    onUpdate("wishes", text);
-    // Persist immediately so the wish survives navigation away from /survey.
-    // We deliberately don't refetch — local state is already correct.
-    const merged = { ...response, wishes: text };
-    await onSaveResponse(block.id, merged);
-    setWishSaving(false);
-    setWishOpen(false);
-  }
 
   return (
     <Card>
@@ -1198,44 +1156,6 @@ function FoodBlockSurvey({
         </div>
       )}
 
-      <div className="mt-4">
-        {savedWish && !wishOpen && (
-          <p className="text-sm text-text-secondary mb-2">
-            <span className="font-medium text-text-primary">
-              {t("food.yourWish", lang)}
-            </span>{" "}
-            {savedWish}
-          </p>
-        )}
-
-        {!wishOpen ? (
-          <button
-            onClick={openWishForm}
-            className="text-sm text-accent hover:underline"
-          >
-            + {savedWish ? t("food.editWishBtn", lang) : t("food.addWishBtn", lang)}
-          </button>
-        ) : (
-          <div className="space-y-2">
-            <textarea
-              value={wishDraft}
-              onChange={(e) => setWishDraft(e.target.value)}
-              placeholder={t("food.wishesPlaceholder", lang)}
-              rows={2}
-              autoFocus
-              className="w-full px-3.5 py-2.5 bg-surface-card border border-border rounded-[var(--radius-apple)] text-text-primary placeholder:text-text-tertiary text-sm transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent resize-none"
-            />
-            <div className="flex gap-2">
-              <Button size="sm" onClick={submitWish} disabled={wishSaving}>
-                {t("food.saveWishBtn", lang)}
-              </Button>
-              <Button size="sm" variant="ghost" onClick={cancelWishForm}>
-                {t("food.cancelWishBtn", lang)}
-              </Button>
-            </div>
-          </div>
-        )}
-      </div>
     </Card>
   );
 }

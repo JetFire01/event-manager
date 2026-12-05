@@ -432,7 +432,8 @@ export default function HomePage() {
         onClose={() => setShowCreate(false)}
         onCreated={(eventId) => {
           setShowCreate(false);
-          router.push(`/event/${eventId}/overview`);
+          // Первый заход в тусовку — на опросник (как у всех участников).
+          router.push(`/event/${eventId}/survey`);
         }}
       />
     </div>
@@ -613,6 +614,7 @@ function CreateEventModal({
   const { lang } = useLang();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [dates, setDates] = useState(NO_DATES);
   const [eventTypeId, setEventTypeId] = useState("");
   const [accessMode, setAccessMode] = useState<AccessMode>("open");
   const [people, setPeople] = useState<PickedPerson[]>([]);
@@ -635,6 +637,10 @@ function CreateEventModal({
       setError(t("auth.min2chars", lang));
       return;
     }
+    if (dates.startDate && dates.endDate && dates.endDate < dates.startDate) {
+      setError(t("dates.endBeforeStart", lang));
+      return;
+    }
     if (accessMode === "password" && password.length < EVENT_PASSWORD_MIN) {
       setError(t("access.passwordMin", lang));
       return;
@@ -645,6 +651,7 @@ function CreateEventModal({
       body: JSON.stringify({
         title: title.trim(),
         description: description.trim() || undefined,
+        datePlace: dates,
         eventTypeId: eventTypeId || undefined,
         password: accessMode === "password" ? password : undefined,
         invite: people.map((p) => p.username),
@@ -654,6 +661,7 @@ function CreateEventModal({
       const event = await res.json();
       setTitle("");
       setDescription("");
+      setDates(NO_DATES);
       setEventTypeId("");
       setAccessMode("open");
       setPassword("");
@@ -687,6 +695,7 @@ function CreateEventModal({
             className="w-full px-3.5 py-2.5 bg-surface-card border border-border rounded-[var(--radius-apple)] text-text-primary placeholder:text-text-tertiary transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent resize-none"
           />
         </div>
+        <DatePlaceFields value={dates} onChange={setDates} />
         <div className="flex flex-col gap-1.5">
           <label className="text-sm font-medium text-text-primary">
             {t("templates.eventTypeOptional", lang)}
@@ -715,6 +724,45 @@ function CreateEventModal({
         <Button type="submit">{t("event.create", lang)}</Button>
       </form>
     </Modal>
+  );
+}
+
+// Те же поля, что в разделе «Даты»: при создании сразу попадают туда.
+const NO_DATES = { startDate: "", startTime: "", endDate: "", endTime: "", place: "" };
+const fieldClass =
+  "min-w-0 px-3.5 py-2.5 bg-surface-card border border-border rounded-[var(--radius-apple)] text-text-primary placeholder:text-text-tertiary transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent";
+
+function DatePlaceFields({
+  value,
+  onChange,
+}: {
+  value: typeof NO_DATES;
+  onChange: (value: typeof NO_DATES) => void;
+}) {
+  const { lang } = useLang();
+  const set = (k: keyof typeof NO_DATES) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    onChange({ ...value, [k]: e.target.value });
+  const moment = (label: string, date: "startDate" | "endDate", time: "startTime" | "endTime", timeLabel: string) => (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-sm font-medium text-text-primary">{label}</span>
+      <div className="flex gap-2">
+        <input type="date" aria-label={label} value={value[date]} onChange={set(date)} className={`${fieldClass} flex-1`} />
+        <input type="time" aria-label={timeLabel} value={value[time]} onChange={set(time)} className={`${fieldClass} w-32`} />
+      </div>
+    </div>
+  );
+  return (
+    <>
+      {moment(t("dates.start", lang), "startDate", "startTime", t("datePlace.startTime", lang))}
+      {moment(t("dates.end", lang), "endDate", "endTime", t("datePlace.endTime", lang))}
+      <Input
+        label={t("dates.place", lang)}
+        id="new-event-place"
+        value={value.place}
+        onChange={set("place")}
+        placeholder={t("dates.placeHint", lang)}
+      />
+    </>
   );
 }
 

@@ -92,6 +92,10 @@ model Participant {
   userId     String
   attending  String   @default("unknown")
   arrivalDay Int?
+  // Опросник: когда впервые открыл тусовку (тогда она открывается на опроснике)
+  // и когда нажал «Сохранить ответы» — после этого вкладки «Опросник» нет.
+  surveyOpenedAt DateTime?
+  surveyDoneAt   DateTime?
   updatedAt  DateTime @default(now()) @updatedAt
 
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)

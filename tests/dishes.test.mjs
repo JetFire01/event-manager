@@ -267,6 +267,8 @@ test("окно ИИ-списка: удалив все строки, ИИ зан�
   const menu = (await owner.get(event.url)).json.blocks.find((b) => b.type === "menu");
   await addItem(owner, event, menu.id, "Плов", { dayIndex: 0, meal: "обед" });
   const before = prompts.length;
+  // Первый заход открыл бы опросник — он уже позади.
+  assert.equal((await owner.post(`${event.url}/visit`)).status, 200);
   await withScreen({ client: owner }, async (s) => {
     await s.open(`/event/${event.id}/food`);
     await s.press("Сгенерировать список");

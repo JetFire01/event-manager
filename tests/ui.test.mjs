@@ -17,10 +17,16 @@ before(async () => {
 
 const DATES = { startDate: "2026-12-05", endDate: "2026-12-08" };
 
+// Первый заход в тусовку открывает опросник; в тестах разделов он уже позади.
+async function visited(event, ...clients) {
+  for (const client of clients) assert.equal((await client.post(`${event.url}/visit`)).status, 200);
+}
+
 // Тусовка владельца, в которой уже есть Гоша.
 async function trip(title) {
   const event = await createEvent(owner, { title });
   assert.equal((await gosha.post("/api/events/join", { code: event.code })).status, 201);
+  await visited(event, owner, gosha);
   return { ...event, page: `/event/${event.id}` };
 }
 
@@ -71,7 +77,8 @@ describe("главная", () => {
       await s.press("Создать тусовку");
       await s.fill(s.input("Название"), "Поход на озеро");
       await s.press("Создать");
-      await waitFor("обзор тусовки", () => /^\/event\/[^/]+\/overview$/.test(s.path()));
+      // Первый заход в тусовку — на опросник, и у организатора тоже.
+      await waitFor("опросник тусовки", () => /^\/event\/[^/]+\/survey$/.test(s.path()));
       await s.press("← Назад");
       await s.waitForPath("/");
       await s.waitForText("Поход на озеро", "1 участн.");
@@ -83,6 +90,28 @@ describe("главная", () => {
       await s.waitForNoText("Поход на озеро");
       const { json } = await owner.get("/api/events");
       assert.ok(!json.some((e) => e.title === "Поход на озеро"));
+    }));
+
+  test("в окне создания — даты и место, они сразу в разделе «Даты»", () =>
+    withScreen({ client: owner }, async (s) => {
+      await s.open();
+      await s.press("Создать тусовку");
+      await s.fill(s.input("Название"), "Сплав с датами");
+      await s.fill('[aria-label="Начало"]', "2027-07-06");
+      await s.fill('[aria-label="Время начала"]', "10:00");
+      await s.fill('[aria-label="Конец"]', "2027-07-01");
+      await s.fill(s.input("Место"), "Вуокса");
+      await s.press("Создать");
+      await s.waitForText("Конец раньше начала");
+      await s.fill('[aria-label="Конец"]', "2027-07-08");
+      await s.press("Создать");
+      await waitFor("опросник тусовки", () => /^\/event\/[^/]+\/survey$/.test(s.path()));
+      const id = s.path().split("/")[2];
+      const { blocks } = (await owner.get(`/api/events/${id}`)).json;
+      const config = JSON.parse(blocks.find((b) => b.type === "date_place").config);
+      assert.deepEqual(config, { startDate: "2027-07-06", startTime: "10:00", endDate: "2027-07-08", place: "Вуокса" });
+      await s.open(`/event/${id}/dates`);
+      await s.waitForText("6–8 июля", "Вуокса");
     }));
 
   test("присоединение по номеру и паролю", async () => {
@@ -366,25 +395,47 @@ describe("окна", () => {
 });
 
 describe("опросник", () => {
-  test("ответы сохраняются, повторное сохранение не даёт ложного конфликта", async () => {
-    const event = await trip("Опрос");
-    await addBlock(owner, event, "date_place", DATES);
-    await addBlock(owner, event, "alcohol");
-    await withScreen({ client: gosha, phone: true }, async (s) => {
-      for (let i = 0; i < 2; i++) {
-        await s.open(`${event.page}/survey`);
-        await s.waitForText("Что вы пьёте?");
-        if (i === 0) {
-          await s.press("Не пью");
-          await s.fill(s.input("Дата приезда"), "2026-12-06");
-        }
-        await s.press("Сохранить ответы");
-        await s.waitForPath(`${event.page}/overview`);
-      }
-      await s.open(`${event.page}/survey`);
-      await waitFor("сохранённый ответ", () => s.isChosen("Не пью"));
-      assert.equal(await s.value(s.input("Дата приезда")), "2026-12-06");
+  test("первый заход — на опросник; после «Сохранить ответы» вкладки нет", async () => {
+    const created = await createEvent(owner, { title: "Опрос" });
+    const event = { ...created, page: `/event/${created.id}` };
+    const dates = await addBlock(owner, event, "date_place", DATES);
+    const alcohol = await addBlock(owner, event, "alcohol");
+    assert.equal((await anna.post("/api/events/join", { code: event.code })).status, 201);
+    const tab = (s) => s.has("Опросник", "Событие");
+
+    // Первый раз — на опросник, откуда бы ни открыли. Второй — куда открыли.
+    await withScreen({ client: owner }, async (s) => {
+      await s.open(`${event.page}/dates`);
+      await s.waitForPath(`${event.page}/survey`);
+      await s.open(`${event.page}/dates`);
+      await s.waitForText("5–8 декабря");
+      assert.equal(s.path(), `${event.page}/dates`);
+      assert.ok(await tab(s), "опросник ещё не заполнен — вкладка есть");
     });
+
+    await withScreen({ client: anna, phone: true }, async (s) => {
+      await s.open(`${event.page}/overview`);
+      await s.waitForPath(`${event.page}/survey`);
+      await s.waitForText("Что вы пьёте?");
+      await s.press("Не пью");
+      await s.fill(s.input("Дата приезда"), "2026-12-06");
+      await s.press("Сохранить ответы");
+      await s.waitForPath(`${event.page}/overview`);
+      await waitFor("вкладки пропали", async () => !(await tab(s)));
+      assert.equal(await s.page.$("nav.fixed"), null);
+      // Опросник больше не открывается: ссылки на него (например, из бота) ведут в «Обзор».
+      await s.open(`${event.page}/survey`);
+      await s.waitForPath(`${event.page}/overview`);
+      await s.waitForText("Обзор");
+      assert.ok(!(await tab(s)));
+    });
+
+    const { participants } = (await owner.get(event.url)).json;
+    const me = participants.find((p) => p.user.nickname === "Аня");
+    assert.ok(me.surveyDoneAt);
+    const answer = (blockId) => JSON.parse(me.surveyResponses.find((r) => r.blockId === blockId).response);
+    assert.equal(answer(dates).startDate, "2026-12-06");
+    assert.ok(Object.keys(answer(alcohol)).length > 0);
   });
 
   test("отметка «Беру» не стирает несохранённые ответы", async () => {
@@ -438,6 +489,99 @@ describe("опросник", () => {
       await s.waitForPath(`${event.page}/overview`);
       await s.press("← Назад");
       await s.waitForPath("/");
+    });
+  });
+});
+
+describe("ответы после опросника", () => {
+  // Здесь присоединяется Аня: лимит присоединений Гоши (15 за 15 минут) уже выбран.
+  async function annaTrip(title) {
+    const event = await createEvent(owner, { title });
+    assert.equal((await anna.post("/api/events/join", { code: event.code })).status, 201);
+    await visited(event, owner, anna);
+    return { ...event, page: `/event/${event.id}` };
+  }
+  const pressed = (s, label) => s.page.$eval(s.control(label), (b) => b.getAttribute("aria-pressed"));
+  const annaIn = async (event) =>
+    (await owner.get(event.url)).json.participants.find((p) => p.user.nickname === "Аня");
+
+  test("«Еду» или «Не еду» — в «Обзоре»", async () => {
+    const event = await annaTrip("Еду или нет");
+    await withScreen({ client: anna }, async (s) => {
+      await s.open(`${event.page}/overview`);
+      await s.waitForText("Не еду");
+      await s.press("Не еду");
+      await waitFor("ответ «не еду»", async () => (await annaIn(event)).attending === "no");
+      await waitFor("кнопка нажата", async () => (await pressed(s, "Не еду")) === "true");
+      await s.press("Еду");
+      await waitFor("ответ «еду»", async () => (await annaIn(event)).attending === "yes");
+    });
+  });
+
+  test("свои даты — в режиме изменения «Дат»", async () => {
+    const event = await annaTrip("Свои даты");
+    const block = await addBlock(owner, event, "date_place", DATES);
+    await withScreen({ client: anna }, async (s) => {
+      await s.open(`${event.page}/dates`);
+      await s.press("Изменить");
+      await s.waitForText("Мои даты", "Не заполнено — значит, на всё время тусовки.");
+      await s.fill('[aria-label="Приезжаю"]', "2026-12-07");
+      await s.fill('[aria-label="Уезжаю"]', "2026-12-06");
+      await s.press("Готово");
+      await s.waitForText("Конец раньше начала");
+      await s.fill('[aria-label="Уезжаю"]', "2026-12-08");
+      await s.press("Готово");
+      await s.waitForNoText("Мои даты");
+    });
+    const mine = (await annaIn(event)).surveyResponses.find((r) => r.blockId === block);
+    assert.deepEqual(JSON.parse(mine.response), { startDate: "2026-12-07", endDate: "2026-12-08" });
+    // Общие даты не тронуты.
+    const { blocks } = (await owner.get(event.url)).json;
+    assert.deepEqual(JSON.parse(blocks.find((b) => b.id === block).config), DATES);
+  });
+
+  test("транспорт: «Поеду», «Не поеду» и «Доберусь сам» без режима изменения", async () => {
+    const event = await annaTrip("Как добираемся");
+    const transport = await addBlock(owner, event, "transport");
+    const car = await addItem(owner, event, transport, "Нива", {
+      transportType: "car",
+      totalSeats: 2,
+      fuelBuyerUserId: ownerId,
+    });
+    // Электричка без пассажиров тоже видна в списке.
+    const train = await addItem(owner, event, transport, "Электричка", { transportType: "train" });
+    const seats = async () =>
+      (await owner.get(event.url)).json.blocks
+        .find((b) => b.id === transport)
+        .items.flatMap((i) => i.claims.filter((c) => c.claimType === "book_seat").map(() => i.id));
+
+    await withScreen({ client: anna }, async (s) => {
+      await s.open(`${event.page}/transport`);
+      await s.waitForText("Другой транспорт · 1", "Электричка");
+      await s.press("Поеду", "Электричка");
+      await waitFor("место в электричке", async () => (await seats()).includes(train));
+      await s.waitForText("Не поеду");
+      await s.press("Не поеду", "Электричка");
+      await waitFor("место освободилось", async () => (await seats()).length === 0);
+
+      await s.press("Поеду", "Нива");
+      await waitFor("место в машине", async () => (await seats()).includes(car));
+      // Сидит в машине — «Доберусь сам» не предлагаем.
+      await waitFor("нет «Доберусь сам»", async () => !(await s.has("Доберусь сам")));
+      await s.press("Не поеду", "Нива");
+      await waitFor("место освободилось", async () => (await seats()).length === 0);
+
+      await s.press("Доберусь сам");
+      await waitFor("ответ «сам»", async () => {
+        const r = (await annaIn(event)).surveyResponses.find((x) => x.blockId === transport);
+        return r && JSON.parse(r.response).mode === "self";
+      });
+      await s.waitForText("Сами\nАня");
+      await s.press("Отменить");
+      await waitFor("ответ «пассажир»", async () => {
+        const r = (await annaIn(event)).surveyResponses.find((x) => x.blockId === transport);
+        return JSON.parse(r.response).mode === "passenger";
+      });
     });
   });
 });
@@ -620,6 +764,7 @@ describe("страница тусовки", () => {
     // Присоединяется Аня: у Гоши в этих тестах уже почти исчерпан лимит присоединений.
     const created = await createEvent(owner, { title: "Туда-обратно" });
     assert.equal((await anna.post("/api/events/join", { code: created.code })).status, 201);
+    await visited(created, owner, anna);
     const event = { ...created, page: `/event/${created.id}` };
     await withScreen({ client: owner }, async (s) => {
       await s.open(`${event.page}/transport`);

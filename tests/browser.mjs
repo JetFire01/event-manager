@@ -83,7 +83,7 @@ class Screen {
 
   async fill(selector, value) {
     const el = await this.page.waitForSelector(selector, { visible: true });
-    if ((await el.evaluate((e) => e.type)) === "date") {
+    if (["date", "time"].includes(await el.evaluate((e) => e.type))) {
       await el.evaluate((e, v) => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e, v);
         e.dispatchEvent(new Event("input", { bubbles: true }));

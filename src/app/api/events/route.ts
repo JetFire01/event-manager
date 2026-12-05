@@ -35,6 +35,10 @@ export async function POST(request: NextRequest) {
 
   const body = await request.json();
   const { title, description, startDate, endDate, numDays, eventTypeId, password, invite } = body;
+  const datePlace = parseDatePlace(body.datePlace);
+  if (typeof datePlace === "string") {
+    return NextResponse.json({ error: datePlace }, { status: 400 });
+  }
 
   // Участники по @username в Telegram
   const rawInvites: unknown[] = Array.isArray(invite) ? invite : [];
@@ -124,7 +128,7 @@ export async function POST(request: NextRequest) {
           eventId: created.id,
           type,
           title: BLOCK_TYPES[type].defaultTitle,
-          config: "{}",
+          config: type === "date_place" ? JSON.stringify(datePlace) : "{}",
           sortOrder: order,
         },
       });
@@ -158,4 +162,33 @@ export async function POST(request: NextRequest) {
 
   const { passwordHash: _hash, ...created } = event;
   return NextResponse.json({ ...created, hasPassword: !!_hash, invites }, { status: 201 });
+}
+
+// Даты и место из окна создания — сразу в раздел «Даты» (те же поля, что там).
+// Возвращает конфиг блока или текст ошибки.
+function parseDatePlace(value: unknown): Record<string, string> | string {
+  if (value === undefined || value === null) return {};
+  const invalid = "Некорректные даты или место";
+  if (typeof value !== "object" || Array.isArray(value)) return invalid;
+  const formats: Record<string, RegExp> = {
+    startDate: /^\d{4}-\d{2}-\d{2}$/,
+    startTime: /^\d{2}:\d{2}$/,
+    endDate: /^\d{4}-\d{2}-\d{2}$/,
+    endTime: /^\d{2}:\d{2}$/,
+    place: /^[\s\S]{0,200}$/,
+  };
+  const config: Record<string, string> = {};
+  for (const [key, format] of Object.entries(formats)) {
+    const raw = (value as Record<string, unknown>)[key];
+    if (raw === undefined || raw === null || raw === "") continue;
+    if (typeof raw !== "string") return invalid;
+    const text = raw.trim();
+    if (!text) continue;
+    if (!format.test(text)) return invalid;
+    config[key] = text;
+  }
+  if (config.startDate && config.endDate && config.endDate < config.startDate) {
+    return "Конец раньше начала";
+  }
+  return config;
 }

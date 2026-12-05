@@ -229,6 +229,8 @@ describe("напоминания перед тусовкой", () => {
     const transport = blocks.find((b) => b.type === "transport").id;
     const answered = await anna.put(`${event.url}/responses`, { blockId: transport, response: { seats: 0 } });
     assert.equal(answered.status, 200, answered.text);
+    // Заполненным опросник считается только после «Сохранить ответы».
+    assert.equal((await anna.put(`${event.url}/responses`, { surveyDone: true })).status, 200);
     assert.equal((await boris.put(`${event.url}/responses`, { attending: "no" })).status, 200);
     await linkChat(event, -600);
     await setDates(event, addDays(today, 3), addDays(today, 5));

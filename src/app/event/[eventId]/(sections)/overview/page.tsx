@@ -4,7 +4,10 @@ import Link from "next/link";
 import { useAuth } from "@/hooks/useAuth";
 import { useEventDetails } from "@/components/event/EventContext";
 import { OverviewAccess } from "@/components/event/OverviewAccess";
-import { Group, Row, SectionHeader } from "@/components/event/Section";
+import { ErrorText, Group, Row, SectionHeader } from "@/components/event/Section";
+import { useItemActions } from "@/components/event/useItemActions";
+import { Segmented } from "@/components/ui/Segmented";
+import { eventApi } from "@/lib/event-api";
 import { blockTitle, plural, t, useLang } from "@/lib/i18n";
 import { sectionHref } from "@/lib/event-sections";
 import { buildOverview, formatAmount, formatDateRange, OverviewData } from "@/lib/overview";
@@ -15,6 +18,7 @@ export default function OverviewPage() {
   const { lang } = useLang();
   const { user } = useAuth();
   const { event, refresh } = useEventDetails();
+  const actions = useItemActions();
   if (!event || !user) return <SectionTitle lang={lang} />;
 
   const data = buildOverview(event, user.userId);
@@ -35,7 +39,16 @@ export default function OverviewPage() {
         {data && (
           <>
             <div className="my-[18px] border-t border-border-light" />
-            <AboutMe data={data} lang={lang} nickname={user.nickname} username={user.telegramUsername ?? undefined} />
+            <AboutMe
+              data={data}
+              lang={lang}
+              nickname={user.nickname}
+              username={user.telegramUsername ?? undefined}
+              onAttending={
+                event.archivedAt ? undefined : (v) => actions.run(() => eventApi.setAttending(event.id, v))
+              }
+            />
+            {actions.error && <ErrorText>{actions.error}</ErrorText>}
             <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2">
               <Tile href={href("transport")} label={t("overview.tile.transport", lang)}>
                 {data.ride?.name || (data.selfTravel ? t("overview.selfTravel", lang) : "—")}
@@ -69,11 +82,13 @@ function AboutMe({
   lang,
   nickname,
   username,
+  onAttending,
 }: {
   data: OverviewData;
   lang: Lang;
   nickname: string;
   username?: string;
+  onAttending?: (value: "yes" | "no") => void; // нет — тусовка в архиве, только показываем
 }) {
   const range = data.dates ? formatDateRange(data.dates.start, data.dates.end, lang) : "";
   const headline =
@@ -96,9 +111,23 @@ function AboutMe({
         </div>
         <div className="mt-0.5 text-xl font-bold tracking-[-0.01em] text-text-primary">{headline}</div>
       </div>
-      <span className={`flex-none px-2.5 py-[3px] rounded-full text-[13px] font-semibold ${badge}`}>
-        {t(`overview.attending.${data.attending}`, lang)}
-      </span>
+      {onAttending ? (
+        // Свой ответ «еду / не еду» меняют здесь (опросник проходят один раз).
+        <Segmented<"yes" | "no" | "unknown">
+          size="sm"
+          label={t("overview.attendingLabel", lang)}
+          value={data.attending}
+          onChange={(v) => v !== "unknown" && v !== data.attending && onAttending(v)}
+          options={[
+            { value: "yes", label: t("overview.attending.yes", lang) },
+            { value: "no", label: t("overview.attending.no", lang) },
+          ]}
+        />
+      ) : (
+        <span className={`flex-none px-2.5 py-[3px] rounded-full text-[13px] font-semibold ${badge}`}>
+          {t(`overview.attending.${data.attending}`, lang)}
+        </span>
+      )}
     </div>
   );
 }
