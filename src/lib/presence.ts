@@ -31,7 +31,6 @@ export interface Presence {
   end: string;
   going: number; // всего едущих
   days: PresenceDay[];
-  allDays: number; // на месте все дни
 }
 
 function parse(json: string): Record<string, unknown> {
@@ -96,6 +95,5 @@ export function buildPresence(event: PresenceEvent): Presence | null {
     end,
     going: people.length,
     days,
-    allDays: people.filter((p) => p.from === start && p.to === end).length,
   };
 }

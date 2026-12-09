@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { before, describe, test } from "node:test";
 import { createClient } from "@libsql/client";
+import { dateRuns, placesConfig, placesOn, tripPlaces } from "../src/lib/places.ts";
 import { addItem, createApp, createEvent, people } from "./helpers.mjs";
 
 // Разделы страницы тусовки: блоки, которые есть у каждой тусовки.
@@ -285,5 +286,57 @@ describe("авторы заметок и блюд", () => {
     assert.equal((await anna.del(`${items}?itemId=${dish}`)).status, 200);
     const other = await addItem(owner, event, block, "Суп", { day: 2, meal: "lunch" });
     assert.equal((await boris.del(`${items}?itemId=${other}`)).status, 200);
+  });
+});
+
+describe("места по дням (раздел «Даты»)", () => {
+  const trip = { start: "2027-05-01", end: "2027-05-05" };
+  const at = (places, date) => placesOn(places, date, trip);
+
+  test("старый конфиг — одно место на все дни; пустые места не хранятся", () => {
+    assert.deepEqual(tripPlaces({ place: " Париж " }), [
+      { place: "Париж", startDate: "", startTime: "", endDate: "", endTime: "" },
+    ]);
+    assert.deepEqual(tripPlaces({}), []);
+    // Одно место без дат — как раньше, только `place`.
+    assert.deepEqual(placesConfig([{ place: "Париж", startDate: "", startTime: "", endDate: "", endTime: "" }]), {
+      place: "Париж",
+    });
+    const saved = placesConfig([
+      { place: "", startDate: "2027-05-01", startTime: "", endDate: "", endTime: "" },
+      { place: "Берлин", startDate: "2027-05-03", startTime: "18:00", endDate: "", endTime: "09:00" },
+    ]);
+    // Пустое название убрано, время без даты — тоже.
+    assert.deepEqual(saved, {
+      place: "Берлин",
+      places: [{ place: "Берлин", startDate: "2027-05-03", startTime: "18:00", endDate: "", endTime: "" }],
+    });
+    assert.deepEqual(tripPlaces(saved), saved.places);
+  });
+
+  test("место с датами перекрывает место без дат, в день переезда — оба", () => {
+    const places = tripPlaces({
+      places: [
+        { place: "Париж" },
+        { place: "Берлин", startDate: "2027-05-03", startTime: "18:00", endDate: "2027-05-04", endTime: "10:00" },
+        { place: "Прага", startDate: "2027-05-04", startTime: "15:00" },
+      ],
+    });
+    const names = (date) => at(places, date).map((p) => [p.place, p.from, p.until].filter(Boolean).join(" "));
+    assert.deepEqual(names("2027-05-01"), ["Париж"]);
+    assert.deepEqual(names("2027-05-03"), ["Берлин 18:00"]);
+    assert.deepEqual(names("2027-05-04"), ["Берлин 10:00", "Прага 15:00"]);
+    // У Праги нет конца — до последнего дня поездки.
+    assert.deepEqual(names("2027-05-05"), ["Прага"]);
+    assert.deepEqual(at(tripPlaces({}), "2027-05-01"), []);
+  });
+
+  test("подряд идущие дни — отрезком", () => {
+    const next = (d) => new Date(Date.parse(`${d}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+    assert.deepEqual(dateRuns(["2027-05-05", "2027-05-01", "2027-05-04", "2027-05-31", "2027-06-01"], next), [
+      ["2027-05-01", "2027-05-01"],
+      ["2027-05-04", "2027-05-05"],
+      ["2027-05-31", "2027-06-01"],
+    ]);
   });
 });

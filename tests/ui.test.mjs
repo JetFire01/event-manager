@@ -638,6 +638,69 @@ describe("ответы после опросника", () => {
     });
   });
 
+  test("«Даты»: подпись у названия, место по дням, «Больше / Меньше всего» отрезками", async () => {
+    const created = await createEvent(owner, { title: "Тур по Европе" });
+    await visited(created, owner);
+    const event = { ...created, page: `/event/${created.id}` };
+    const block = await addBlock(owner, event, "date_place", { startDate: "2027-05-01", endDate: "2027-05-05", place: "Париж" });
+    const config = async () => JSON.parse((await owner.get(event.url)).json.blocks.find((b) => b.id === block).config);
+    await withScreen({ client: owner }, async (s) => {
+      await s.open(`${event.page}/dates`);
+      await s.waitForText("1–5 мая · 5 дней", "Выбранный день", "Париж");
+      // Подпись — рядом с названием раздела, а не у «Изменить».
+      const heading = await s.page.$eval("xpath/(//h2[normalize-space()='Даты'])[1]", (h) => h.parentElement.innerText);
+      assert.ok(heading.includes("1–5 мая · 5 дней") && !heading.includes("Изменить"), heading);
+      const text = await s.text();
+      assert.ok(!text.includes("На все дни"), text);
+      assert.ok(text.indexOf("Выбранный день") < text.indexOf("Погода"), "погода — после выбранного дня");
+      assert.ok(text.indexOf("Погода") < text.indexOf("За всю поездку"), text);
+      assert.equal(text.split("Париж").length - 1, 1, "место — только в выбранном дне");
+
+      // Свои даты 2–3 мая, второе место — Берлин со своими датами.
+      await s.press("Изменить");
+      await s.fill('[aria-label="Приезжаю"]', "2027-05-02");
+      await s.fill('[aria-label="Уезжаю"]', "2027-05-03");
+      await s.press("Добавить место");
+      await s.fill('input[aria-label="Место 2"]', "Берлин");
+      await s.press("Даты", "Место 2");
+      await s.fill('[aria-label="Место 2, С"]', "2027-05-03");
+      await s.fill('[aria-label="Место 2, С, время"]', "18:00");
+      await s.fill('[aria-label="Место 2, По"]', "2027-05-02");
+      await s.press("Готово");
+      await s.waitForText("Конец раньше начала");
+      await s.fill('[aria-label="Место 2, По"]', "2027-05-05");
+      await s.press("Готово");
+      await s.waitForText("За всю поездку");
+      assert.deepEqual(await config(), {
+        startDate: "2027-05-01",
+        startTime: "",
+        endDate: "2027-05-05",
+        endTime: "",
+        place: "Париж",
+        places: [
+          { place: "Париж", startDate: "", startTime: "", endDate: "", endTime: "" },
+          { place: "Берлин", startDate: "2027-05-03", startTime: "18:00", endDate: "2027-05-05", endTime: "" },
+        ],
+      });
+      await s.waitForText("1 · 2–3 мая", "0 · сб, 1 мая, 4–5 мая");
+      await s.click('[aria-label="3: 1"]');
+      await s.waitForText("Берлин с 18:00");
+      await s.click('[aria-label="1: 0"]');
+      await waitFor("в первый день — Париж", async () => (await s.text()).includes("Париж") && !(await s.text()).includes("Берлин"));
+
+      // Убрать место и закрыть «Даты» — снова одно место на все дни.
+      await s.press("Изменить");
+      await s.waitForText("Место 2");
+      await s.click('[aria-label="Убрать место: Место 2"]');
+      await s.waitForNoText("Место 2");
+      await s.press("Готово");
+      await s.waitForText("За всю поездку");
+      const after = await config();
+      assert.equal(after.place, "Париж");
+      assert.equal(after.places, undefined);
+    });
+  });
+
   test("свои даты — в режиме изменения «Дат»", async () => {
     const event = await annaTrip("Свои даты");
     const block = await addBlock(owner, event, "date_place", DATES);

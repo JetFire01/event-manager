@@ -10,6 +10,7 @@ import { useEventDetails } from "./EventContext";
 // сводка). canEdit — показать «Изменить»; в режиме правки вместо неё «Добавить» и «Готово».
 export function SectionHeader({
   title,
+  note,
   aside,
   editing = false,
   onEdit,
@@ -19,6 +20,8 @@ export function SectionHeader({
   onFromTemplate,
 }: {
   title: string;
+  // Подпись слева, рядом с названием (в режиме изменения скрыта).
+  note?: ReactNode;
   aside?: ReactNode;
   editing?: boolean;
   onEdit?: () => void;
@@ -35,7 +38,14 @@ export function SectionHeader({
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <h2 className="text-[22px] font-bold tracking-[-0.01em] text-text-primary">{title}</h2>
+        {note && !editing ? (
+          <div className="flex flex-wrap items-baseline gap-x-3 min-w-0">
+            <h2 className="text-[22px] font-bold tracking-[-0.01em] text-text-primary">{title}</h2>
+            {note}
+          </div>
+        ) : (
+          <h2 className="text-[22px] font-bold tracking-[-0.01em] text-text-primary">{title}</h2>
+        )}
         <div className="flex flex-wrap items-center gap-4 min-w-0">
           {!editing && aside}
           {!editing && onEdit && (

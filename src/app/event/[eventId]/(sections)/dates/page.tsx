@@ -9,6 +9,7 @@ import { formatDateRange } from "@/lib/overview";
 import { addDays, buildPresence, Presence, PresenceDay } from "@/lib/presence";
 import { eventApi, parseJson, saveMyResponse } from "@/lib/event-api";
 import { formatTemp, weatherKind, type Weather } from "@/lib/weather";
+import { dateRuns, emptyPlace, hasDates, placesConfig, placesOn, tripPlaces, type TripPlace } from "@/lib/places";
 
 type Lang = "ru" | "en";
 
@@ -56,7 +57,7 @@ export default function DatesPage() {
     );
   }
 
-  const aside = presence ? (
+  const note = presence ? (
     <span className="text-[13px] text-text-secondary">
       {formatDateRange(presence.start, presence.end, lang)} ·{" "}
       {plural(presence.days.length, lang, ["день", "дня", "дней"], ["day", "days"])}
@@ -65,8 +66,8 @@ export default function DatesPage() {
 
   return (
     <>
-      <SectionHeader title={title} aside={aside} onEdit={block ? () => setEditing(true) : undefined} />
-      {presence ? <DatesView eventId={event.id} presence={presence} lang={lang} place={String(parseJson(block?.config).place || "")} /> : (
+      <SectionHeader title={title} note={note} onEdit={block ? () => setEditing(true) : undefined} />
+      {presence ? <DatesView eventId={event.id} presence={presence} lang={lang} places={tripPlaces(parseJson(block?.config))} /> : (
         <EmptyCard>{t("dates.empty", lang)}</EmptyCard>
       )}
     </>
@@ -77,12 +78,12 @@ function DatesView({
   eventId,
   presence,
   lang,
-  place,
+  places,
 }: {
   eventId: string;
   presence: Presence;
   lang: Lang;
-  place: string;
+  places: TripPlace[];
 }) {
   const today = new Date().toISOString().slice(0, 10);
   const initial = today >= presence.start && today <= presence.end ? today : presence.start;
@@ -90,13 +91,28 @@ function DatesView({
   const byDate = new Map(presence.days.map((d) => [d.date, d]));
   const day = byDate.get(selected) ?? presence.days[0];
 
-  const max = presence.days.reduce((a, b) => (b.present.length > a.present.length ? b : a));
-  const min = presence.days.reduce((a, b) => (b.present.length < a.present.length ? b : a));
-  const people = (n: number) => plural(n, lang, ["чел.", "чел.", "чел."], ["person", "people"]);
   const short = (date: string) =>
     new Intl.DateTimeFormat(locale(lang), { weekday: "short", day: "numeric", month: "long", timeZone: "UTC" }).format(
       utc(date)
     );
+  // «Больше всего» / «Меньше всего»: все дни с таким числом людей, подряд идущие — отрезком.
+  const counts = presence.days.map((d) => d.present.length);
+  const extreme = (n: number) => {
+    const dates = presence.days.filter((d) => d.present.length === n).map((d) => d.date);
+    const runs = dateRuns(dates, (d) => addDays(d, 1));
+    return `${n} · ${runs.map(([a, b]) => (a === b ? short(a) : formatDateRange(a, b, lang))).join(", ")}`;
+  };
+  const here = placesOn(places, day.date, presence)
+    .map((p) =>
+      [
+        p.place,
+        p.from && `${t("dates.placeFrom", lang)} ${p.from}`,
+        p.until && `${t("dates.placeUntil", lang)} ${p.until}`,
+      ]
+        .filter(Boolean)
+        .join(" ")
+    )
+    .join(" → ");
 
   return (
     <>
@@ -127,6 +143,7 @@ function DatesView({
           </div>
         </div>
         <div className="border-t border-border-light" />
+        <Row label={t("dates.place", lang)}>{here || t("dates.noPlace", lang)}</Row>
         <Row
           label={
             <>
@@ -147,14 +164,12 @@ function DatesView({
         </Row>
       </Card>
 
-      <Group label={t("dates.whole", lang)}>
-        <Row label={t("dates.most", lang)}>{`${max.present.length} · ${short(max.date)}`}</Row>
-        <Row label={t("dates.least", lang)}>{`${min.present.length} · ${short(min.date)}`}</Row>
-        <Row label={t("dates.allDays", lang)}>{people(presence.allDays)}</Row>
-        {place && <Row label={t("dates.place", lang)}>{place}</Row>}
-      </Group>
+      <WeatherGroup eventId={eventId} lang={lang} watch={`${places[0]?.place ?? ""}|${presence.start}|${presence.end}`} />
 
-      <WeatherGroup eventId={eventId} lang={lang} watch={`${place}|${presence.start}|${presence.end}`} />
+      <Group label={t("dates.whole", lang)}>
+        <Row label={t("dates.most", lang)}>{extreme(Math.max(...counts))}</Row>
+        <Row label={t("dates.least", lang)}>{extreme(Math.min(...counts))}</Row>
+      </Group>
     </>
   );
 }
@@ -358,8 +373,30 @@ function DatesEditor({
     startTime: s("startTime"),
     endDate: s("endDate"),
     endTime: s("endTime"),
-    place: s("place"),
   });
+  // Места по порядку; у каждого по кнопке «Даты» — свои даты и время.
+  const [places, setPlaces] = useState<TripPlace[]>(() => {
+    const list = tripPlaces(config);
+    return list.length ? list : [emptyPlace()];
+  });
+  const [open, setOpen] = useState<boolean[]>(() => places.map(hasDates));
+  const [added, setAdded] = useState(-1);
+  const setPlace = (i: number, changes: Partial<TripPlace>) =>
+    setPlaces(places.map((p, j) => (j === i ? { ...p, ...changes } : p)));
+  // Закрыть «Даты» — значит, у места своих дат нет.
+  const toggleDates = (i: number) => {
+    if (open[i]) setPlace(i, { startDate: "", startTime: "", endDate: "", endTime: "" });
+    setOpen(open.map((o, j) => (j === i ? !o : o)));
+  };
+  const addPlace = () => {
+    setPlaces([...places, emptyPlace()]);
+    setOpen([...open, false]);
+    setAdded(places.length);
+  };
+  const removePlace = (i: number) => {
+    setPlaces(places.filter((_, j) => j !== i));
+    setOpen(open.filter((_, j) => j !== i));
+  };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
@@ -369,12 +406,16 @@ function DatesEditor({
     if (saving) return;
     if (
       (form.startDate && form.endDate && form.endDate < form.startDate) ||
-      (my.startDate && my.endDate && my.endDate < my.startDate)
+      (my.startDate && my.endDate && my.endDate < my.startDate) ||
+      places.some((p) => p.startDate && p.endDate && p.endDate < p.startDate)
     ) {
       setError(t("dates.endBeforeStart", lang));
       return;
     }
-    const changed = (Object.keys(form) as (keyof typeof form)[]).some((k) => form[k] !== s(k));
+    const nextPlaces = placesConfig(places);
+    const changed =
+      (Object.keys(form) as (keyof typeof form)[]).some((k) => form[k] !== s(k)) ||
+      JSON.stringify(nextPlaces) !== JSON.stringify(placesConfig(tripPlaces(config)));
     setSaving(true);
     const before = own(myBase?.response ?? {});
     if (myBase && (my.startDate !== before.startDate || my.endDate !== before.endDate)) {
@@ -394,7 +435,9 @@ function DatesEditor({
       setMyBase({ response: { ...myBase.response, ...my }, version: res.version });
     }
     if (changed) {
-      const res = await eventApi.updateConfig(eventId, blockId, { ...config, ...form });
+      const next: Record<string, unknown> = { ...config, ...form };
+      delete next.places;
+      const res = await eventApi.updateConfig(eventId, blockId, { ...next, ...nextPlaces });
       if (!res.ok) {
         setSaving(false);
         setError(serverError(res.error, lang) || t("section.error", lang));
@@ -446,17 +489,116 @@ function DatesEditor({
             <input type="time" aria-label={t("datePlace.endTime", lang)} value={form.endTime} onChange={set("endTime")} className={field} />
           </span>
         </Row>
-        <Row label={t("dates.place", lang)}>
-          <input
-            aria-label={t("dates.place", lang)}
-            value={form.place}
-            onChange={set("place")}
-            placeholder={t("dates.placeHint", lang)}
-            className="w-full min-w-[12rem] bg-transparent text-right text-[15px] text-text-primary placeholder:text-text-tertiary outline-none"
-          />
-        </Row>
+        {places.map((p, i) => {
+          const label = i === 0 ? t("dates.place", lang) : `${t("dates.place", lang)} ${i + 1}`;
+          return (
+            <PlaceRows
+              key={i}
+              label={label}
+              value={p}
+              open={open[i]}
+              autoFocus={i === added}
+              lang={lang}
+              onChange={(changes) => setPlace(i, changes)}
+              onToggleDates={() => toggleDates(i)}
+              onRemove={i > 0 ? () => removePlace(i) : undefined}
+            />
+          );
+        })}
+        <button
+          type="button"
+          onClick={addPlace}
+          className="block w-full ml-5 pr-5 py-[11px] text-left text-[15px] text-accent border-t border-border-light hover:opacity-70"
+        >
+          {t("dates.addPlace", lang)}
+        </button>
       </Group>
       <p className="mx-5 -mt-1 text-[13px] text-text-secondary">{t("dates.timeHint", lang)}</p>
+    </>
+  );
+}
+
+// Место в режиме изменения: название, справа «Даты»; открытые «Даты» — строки «С» и «По».
+function PlaceRows({
+  label,
+  value,
+  open,
+  autoFocus,
+  lang,
+  onChange,
+  onToggleDates,
+  onRemove,
+}: {
+  label: string;
+  value: TripPlace;
+  open: boolean;
+  autoFocus: boolean;
+  lang: Lang;
+  onChange: (changes: Partial<TripPlace>) => void;
+  onToggleDates: () => void;
+  onRemove?: () => void;
+}) {
+  const edge = (side: "start" | "end") => {
+    const dateKey = side === "start" ? "startDate" : "endDate";
+    const timeKey = side === "start" ? "startTime" : "endTime";
+    const name = `${label}, ${t(side === "start" ? "dates.placeFromLabel" : "dates.placeToLabel", lang)}`;
+    return (
+      <Row label={t(side === "start" ? "dates.placeFromLabel" : "dates.placeToLabel", lang)}>
+        <span className="flex justify-end gap-2">
+          <input
+            type="date"
+            aria-label={name}
+            value={value[dateKey]}
+            onChange={(e) => onChange({ [dateKey]: e.target.value })}
+            className={field}
+          />
+          <input
+            type="time"
+            aria-label={`${name}, ${t("dates.time", lang)}`}
+            value={value[timeKey]}
+            onChange={(e) => onChange({ [timeKey]: e.target.value })}
+            className={field}
+          />
+        </span>
+      </Row>
+    );
+  };
+  return (
+    <>
+      <Row label={label}>
+        <span className="flex items-center justify-end gap-3">
+          <input
+            aria-label={label}
+            value={value.place}
+            onChange={(e) => onChange({ place: e.target.value })}
+            placeholder={t("dates.placeHint", lang)}
+            autoFocus={autoFocus}
+            className="w-full min-w-[7rem] sm:min-w-[12rem] bg-transparent text-right text-[15px] text-text-primary placeholder:text-text-tertiary outline-none"
+          />
+          <button
+            type="button"
+            aria-pressed={open}
+            onClick={onToggleDates}
+            className={`flex-none h-[26px] px-2.5 rounded-full text-[13px] font-semibold ${
+              open ? "bg-accent text-white" : "bg-accent-soft text-accent"
+            }`}
+          >
+            {t("dates.placeDates", lang)}
+          </button>
+          {onRemove && (
+            <button
+              type="button"
+              aria-label={`${t("dates.removePlace", lang)}: ${label}`}
+              onClick={onRemove}
+              className="flex-none text-[17px] leading-none text-text-tertiary hover:text-negative"
+            >
+              ×
+            </button>
+          )}
+        </span>
+      </Row>
+      {open && edge("start")}
+      {open && edge("end")}
     </>
   );
 }
