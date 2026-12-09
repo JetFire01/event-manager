@@ -2,7 +2,7 @@
 
 import { ReactNode, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { EventParticipant, useEventDetails } from "@/components/event/EventContext";
+import { EventParticipant, useEventDetails, useMoney, useCurrency } from "@/components/event/EventContext";
 import { Card, EmptyCard, ErrorText, SectionHeader } from "@/components/event/Section";
 import { FieldRow, PersonField, TextAreaField, TextField, ToggleField } from "@/components/event/Fields";
 import { useItemActions } from "@/components/event/useItemActions";
@@ -14,7 +14,7 @@ import { Segmented } from "@/components/ui/Segmented";
 import { t, useLang, serverError } from "@/lib/i18n";
 import { Meal } from "@/lib/blocks";
 import { mealLabel } from "@/components/MenuBlock";
-import { formatAmount, formatDateRange } from "@/lib/overview";
+import { formatDateRange } from "@/lib/overview";
 import { buildMenu, Dish, Drink, drinkList, MEALS, MenuDay, Purchase, purchases } from "@/lib/food";
 import { setDrinks } from "@/lib/alcohol";
 import { eventApi, parseJson, saveMyResponse } from "@/lib/event-api";
@@ -44,6 +44,7 @@ type DishSheetState = { day: MenuDay; meal: Meal; dish?: Dish };
 // Страница «Еда и покупки»: меню, алкоголь, список покупок. Один режим изменения на всю
 // страницу — его включает «Изменить» над любым блоком. Права у всех участников одинаковые.
 export default function FoodPage() {
+  const currency = useCurrency();
   const { lang } = useLang();
   const { user } = useAuth();
   const { event, refresh } = useEventDetails();
@@ -144,7 +145,7 @@ export default function FoodPage() {
 
   async function exportList() {
     const text = list
-      .map((p) => [p.name, p.quantity, p.cost ? String(p.cost) : ""].filter(Boolean).join(" - "))
+      .map((p) => [p.name, p.quantity, p.cost ? `${p.cost} ${currency}` : ""].filter(Boolean).join(" - "))
       .join("\n");
     if (!(await copyText(text))) return;
     setCopied(true);
@@ -474,11 +475,12 @@ function BlockHeader({ label, children }: { label: ReactNode; children?: ReactNo
 }
 
 function Price({ cost }: { cost: number }) {
+  const fmt = useMoney();
   return (
     <span
       className={`min-w-[3.5rem] text-right text-[15px] tabular-nums ${cost ? "text-text-primary" : "text-text-tertiary"}`}
     >
-      {cost ? formatAmount(cost) : "—"}
+      {cost ? fmt(cost) : "—"}
     </span>
   );
 }
@@ -841,6 +843,7 @@ function DrinkSheet({
   onClose: () => void;
   onSave: (name: string, data: Record<string, unknown>) => void;
 }) {
+  const currency = useCurrency();
   const initial = drink?.data ?? {};
   const start = initialQuantity<AlcoholUnit>(
     initial,
@@ -924,7 +927,7 @@ function DrinkSheet({
         <TextField label={t("food.where", lang)} value={source} onChange={setSource} placeholder={t("food.wherePlaceholder", lang)} />
       </SheetGroup>
       <SheetGroup>
-        <TextField label={t("items.price", lang)} type="number" value={cost} onChange={setCost} placeholder={t("food.optional", lang)} />
+        <TextField label={t("items.price", lang)} type="number" value={cost} onChange={setCost} placeholder={t("food.optional", lang)} suffix={currency} />
         <PersonField label={t("food.whoBuys", lang)} value={buyer} onChange={setBuyer} participants={participants} emptyLabel={t("section.nobody", lang).toLowerCase()} />
       </SheetGroup>
     </Sheet>
@@ -948,6 +951,7 @@ function PurchaseSheet({
   onClose: () => void;
   onSave: (name: string, data: Record<string, unknown>) => void;
 }) {
+  const currency = useCurrency();
   const initial = purchase?.data ?? {};
   // Старое «6» без единицы, скорее всего, штуки.
   const start = initialQuantity<PurchaseUnit>(
@@ -1018,7 +1022,7 @@ function PurchaseSheet({
         <TextField label={t("food.where", lang)} value={source} onChange={setSource} placeholder={t("food.wherePlaceholder", lang)} />
       </SheetGroup>
       <SheetGroup>
-        <TextField label={t("items.price", lang)} type="number" value={cost} onChange={setCost} placeholder="0" />
+        <TextField label={t("items.price", lang)} type="number" value={cost} onChange={setCost} placeholder="0" suffix={currency} />
         <PersonField
           label={t("items.whoBought", lang)}
           value={buyer}

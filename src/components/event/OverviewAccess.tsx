@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import { useLang, t, serverError } from "@/lib/i18n";
 import { copyText } from "@/lib/clipboard";
 import { Segmented } from "@/components/ui/Segmented";
+import { Sheet, SheetGroup, SheetRow } from "@/components/ui/Sheet";
 import { AccessMode, EVENT_PASSWORD_MIN } from "@/components/EventAccess";
+import { CURRENCIES, type Currency } from "@/lib/currency";
 
 interface BotInfo {
   bot: string | null;
@@ -12,12 +14,13 @@ interface BotInfo {
   chatLinked: boolean;
 }
 
-// Номер тусовки и ссылка-приглашение через бота, как подключить бота к общему чату и
-// (только организатору) настройка доступа.
+// Номер тусовки и ссылка-приглашение через бота (ⓘ рядом — как работает ссылка и как
+// подключить бота к общему чату) и (только организатору) настройка доступа и валюта.
 export function OverviewAccess({
   eventId,
   code,
   hasPassword,
+  currency,
   canEdit,
   archived,
   onChanged,
@@ -25,18 +28,40 @@ export function OverviewAccess({
   eventId: string;
   code: string | null;
   hasPassword: boolean;
+  currency: Currency;
   canEdit: boolean;
   archived: boolean;
-  onChanged: () => void;
+  onChanged: () => void | Promise<void>;
 }) {
   const { lang } = useLang();
   const current: AccessMode = hasPassword ? "password" : "open";
   const [copied, setCopied] = useState<"code" | "link" | null>(null);
+  const [info, setInfo] = useState(false);
   const [bot, setBot] = useState<BotInfo | null>(null);
   const [mode, setMode] = useState<AccessMode>(current);
   const [password, setPassword] = useState("");
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const changed = mode !== current || (mode === "password" && password !== "");
+  // Валюта сохраняется сразу по нажатию; пока сервер отвечает — уже выбранная.
+  const [pickedCurrency, setPickedCurrency] = useState<Currency | null>(null);
+
+  async function changeCurrency(next: Currency) {
+    if (next === currency) return;
+    setStatus(null);
+    setPickedCurrency(next);
+    const res = await fetch(`/api/events/${eventId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ currency: next }),
+    }).catch(() => null);
+    if (res?.ok) {
+      await onChanged();
+    } else {
+      const data = await res?.json().catch(() => ({}));
+      setStatus({ ok: false, text: serverError(data?.error ?? "", lang) || t("access.error", lang) });
+    }
+    setPickedCurrency(null);
+  }
 
   // Подпись ссылки зависит от пароля — после смены доступа берём новую (botVersion).
   const [botVersion, setBotVersion] = useState(0);
@@ -108,21 +133,42 @@ export function OverviewAccess({
             </span>
             <button
               type="button"
+              onClick={() => setInfo(true)}
+              aria-label={t("access.inviteInfo", lang)}
+              title={t("access.inviteInfo", lang)}
+              className="shrink-0 -mr-1 size-[30px] flex items-center justify-center text-accent hover:opacity-70 transition-opacity"
+            >
+              <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden>
+                <circle cx="11" cy="11" r="9.75" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                <circle cx="11" cy="6.75" r="1.25" fill="currentColor" />
+                <path d="M11 10v6.25" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              </svg>
+            </button>
+            <button
+              type="button"
               onClick={() => copy("link", bot.inviteUrl)}
               className="shrink-0 h-[30px] px-3.5 rounded-full bg-accent-soft text-accent text-sm font-semibold"
             >
               {copied === "link" ? t("access.copied", lang) : t("access.copyLink", lang)}
             </button>
           </div>
-          <p className="mt-1 text-xs text-text-secondary">{t("access.inviteLinkHint", lang)}</p>
         </div>
       )}
-      {bot?.bot && code && !archived && (
-        <p className="mt-3 text-xs text-text-secondary">
-          {bot.chatLinked
-            ? t("access.chatLinked", lang)
-            : t("access.chatHint", lang).replace("{bot}", `@${bot.bot}`).replace("{code}", code)}
-        </p>
+      {info && bot && (
+        <Sheet title={t("access.inviteLink", lang)} cancelLabel={t("access.close", lang)} onClose={() => setInfo(false)}>
+          <SheetGroup>
+            <SheetRow className="py-3 text-[15px] text-text-primary">{t("access.inviteLinkHint", lang)}</SheetRow>
+          </SheetGroup>
+          {bot.bot && code && !archived && (
+            <SheetGroup>
+              <SheetRow className="py-3 text-[15px] text-text-primary">
+                {bot.chatLinked
+                  ? t("access.chatLinked", lang)
+                  : t("access.chatHint", lang).replace("{bot}", `@${bot.bot}`).replace("{code}", code)}
+              </SheetRow>
+            </SheetGroup>
+          )}
+        </Sheet>
       )}
 
       {canEdit && (
@@ -164,6 +210,18 @@ export function OverviewAccess({
                 className="w-full h-9 px-3 bg-surface rounded-[10px] text-[15px] text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-accent/50"
               />
               <p className="mt-1 text-xs text-text-secondary">{t("access.passwordHint", lang)}</p>
+            </div>
+          )}
+          {!archived && (
+            <div className="mt-3 flex items-center gap-3">
+              <span className="text-[15px] text-text-primary">{t("currency.title", lang)}</span>
+              <Segmented
+                size="sm"
+                label={t("currency.title", lang)}
+                value={pickedCurrency ?? currency}
+                onChange={changeCurrency}
+                options={CURRENCIES.map((c) => ({ value: c, label: c }))}
+              />
             </div>
           )}
           {status && (

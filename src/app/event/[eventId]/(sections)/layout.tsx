@@ -29,7 +29,7 @@ function Header() {
   const [retrying, setRetrying] = useState(false);
   if (!event && failed) {
     return (
-      <div role="alert" className="min-h-[92px] flex flex-col items-start justify-center gap-2">
+      <div role="alert" className="min-h-8 flex flex-col items-start justify-center gap-2">
         <p className="text-[15px] text-text-primary">{t("event.loadFailed", lang)}</p>
         <button
           type="button"
@@ -46,6 +46,6 @@ function Header() {
       </div>
     );
   }
-  if (!event) return <div className="h-[92px]" aria-hidden />;
+  if (!event) return <div className="h-8" aria-hidden />;
   return <EventHeader event={event} onChanged={refresh} />;
 }

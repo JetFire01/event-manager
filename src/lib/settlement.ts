@@ -1,6 +1,7 @@
 // «Кто кому переводит» с учётом отмеченных переводов (раздел «Деньги»).
 // Балансы считает calculateFinances (money.ts); здесь — покупки для активностей (их
-// money.ts не делит), бензин по правилам fuel.ts (вместо бензина из money.ts) и план переводов.
+// money.ts не делит), бензин по правилам fuel.ts (money.ts его не видит) и план переводов.
+// Расходы, за которые никто не указан плательщиком, в расчёт не входят (paidOnly).
 import { calculateFinances } from "./money.ts";
 import { carFuel, fuelShares, splitCents } from "./fuel.ts";
 
@@ -66,6 +67,75 @@ function parse(json: string): Record<string, unknown> {
   }
 }
 
+const named = (v: unknown) => typeof v === "string" && v.trim() !== "";
+
+// Указан ли плательщик расхода (cost) или бензина (fuelCost) — неважно, едет ли он.
+export function hasPayer(data: Record<string, unknown>, kind: "cost" | "fuel"): boolean {
+  return kind === "cost"
+    ? named(data.buyerUserId) || named(data.buyerName)
+    : named(data.fuelBuyerUserId) || named(data.fuelBuyerName);
+}
+
+const isCar = (blockType: string, data: Record<string, unknown>) =>
+  blockType === "transport" && data.transportType === "car";
+
+// Копия тусовки для расчёта: у расходов без плательщика цена убрана — пока никто не
+// заплатил, делить нечего (иначе их доли начислялись бы всем, а зачислялись никому).
+// Бензин машин убран у всех: его считает fuel.ts (withFuel = true — оставить бензин
+// машинам с плательщиком, для carFuel).
+function paidOnly(event: FinanceEvent, withFuel: boolean): FinanceEvent {
+  return {
+    ...event,
+    blocks: event.blocks.map((block) => ({
+      ...block,
+      items: block.items.map((item) => {
+        const data = parse(item.data);
+        const next = { ...data };
+        if ("cost" in next && !hasPayer(data, "cost")) delete next.cost;
+        if ("fuelCost" in next && isCar(block.type, data) && (!withFuel || !hasPayer(data, "fuel"))) delete next.fuelCost;
+        return Object.keys(next).length === Object.keys(data).length ? item : { ...item, data: JSON.stringify(next) };
+      }),
+    })),
+  };
+}
+
+// money.ts округляет до копеек долю каждого отдельно, и сумма балансов расходится на
+// несколько копеек — «Не сходится» там, где всё распределено. Поэтому money.ts получает
+// цены в SCALE раз больше (его расчёт линейный по цене), а до копеек округляем здесь.
+const SCALE = 100;
+function scaled(event: FinanceEvent): FinanceEvent {
+  return {
+    ...event,
+    blocks: event.blocks.map((block) => ({
+      ...block,
+      items: block.items.map((item) => {
+        const data = parse(item.data);
+        return typeof data.cost === "number"
+          ? { ...item, data: JSON.stringify({ ...data, cost: data.cost * SCALE }) }
+          : item;
+      }),
+    })),
+  };
+}
+
+// Округляет до копеек так, что сумма округлённых равна округлённой сумме: недостающие
+// копейки — тем, у кого отброшенная часть больше (при равенстве — первым по списку).
+function roundKeepingSum(values: number[]): number[] {
+  const cents = values.map((v) => Math.round(v * 10000) / 100);
+  const target = Math.round(cents.reduce((s, c) => s + c, 0));
+  const out = cents.map((c) => Math.floor(c));
+  let rest = target - out.reduce((s, c) => s + c, 0);
+  // Отброшенная часть — в сотых копейки, целым числом: без шума плавающей точки.
+  const cut = cents.map((c, i) => Math.round((c - out[i]) * 100));
+  const order = cents.map((_, i) => i).sort((a, b) => cut[b] - cut[a]);
+  for (const i of order) {
+    if (rest <= 0) break;
+    out[i] += 1;
+    rest -= 1;
+  }
+  return out.map((c) => c / 100);
+}
+
 // Покупки для активностей: money.ts зачисляет их покупателю (шаг 8), но ни на кого не
 // делит. Делим здесь поровну на записавшихся, кто едет; копейки — первым по списку.
 // Записавшихся нет — расход остаётся нераспределённым, как плёнка без желающих.
@@ -88,22 +158,34 @@ function activityShares(event: FinanceEvent, going: Set<string>): Map<string, nu
 }
 
 export function settle(event: FinanceEvent, transfers: TransferRecord[] = []): Settlement {
-  const finances = calculateFinances(event);
-  const activities = activityShares(event, new Set(finances.participants.map((f) => f.userId)));
-  const fuel = fuelShares(carFuel(event));
-  const people: Person[] = finances.participants.map((f) => {
-    // f.fuel — бензин по правилам money.ts: возвращаем его и вычитаем долю по fuel.ts.
-    const balance = round(f.total + f.fuel - (fuel.get(f.userId) ?? 0) - (activities.get(f.userId) ?? 0));
+  const base = paidOnly(event, false);
+  const finances = calculateFinances(scaled(base));
+  const activities = activityShares(base, new Set(finances.participants.map((f) => f.userId)));
+  const cars = carFuel(paidOnly(event, true));
+  const fuel = fuelShares(cars);
+  // Бензин зачисляем водителю здесь же: так он округляется один раз, в копейках.
+  const fuelPaid = new Map<string, number>();
+  for (const car of cars) {
+    if (car.driverId) fuelPaid.set(car.driverId, (fuelPaid.get(car.driverId) ?? 0) + car.amount);
+  }
+  const exact = finances.participants.map(
+    (f) =>
+      f.total / SCALE + (fuelPaid.get(f.userId) ?? 0) - (fuel.get(f.userId) ?? 0) - (activities.get(f.userId) ?? 0)
+  );
+  const rounded = roundKeepingSum(exact);
+  const people: Person[] = finances.participants.map((f, i) => {
+    const paid = round(f.purchases / SCALE + (fuelPaid.get(f.userId) ?? 0));
+    const balance = rounded[i];
     return {
       userId: f.userId,
       nickname: f.nickname,
-      paid: f.purchases,
-      share: round(f.purchases - balance),
+      paid,
+      share: round(paid - balance),
       balance,
       remaining: balance,
     };
   });
-  // Как в money.ts: сумма балансов — то, что зачислено, но никому не начислено (или наоборот).
+  // Сумма балансов — то, что зачислено, но никому не начислено (или наоборот).
   const unallocated = round(people.reduce((s, p) => s + p.balance, 0));
   const balances = new Map(people.map((p) => [p.userId, p.balance]));
   const plan = proportionalPlan(balances);
@@ -148,5 +230,6 @@ export function settle(event: FinanceEvent, transfers: TransferRecord[] = []): S
     if (to) to.remaining = round(to.remaining - t.amount);
   }
 
-  return { people, totalSpent: round(finances.totalSpent), unallocated, pending, done };
+  const totalSpent = round(finances.totalSpent / SCALE + [...fuelPaid.values()].reduce((s, v) => s + v, 0));
+  return { people, totalSpent, unallocated, pending, done };
 }

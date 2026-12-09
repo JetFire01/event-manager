@@ -74,6 +74,17 @@ describe("переводы", () => {
   });
 });
 
+describe("копейки", () => {
+  test("еда 10 на троих: балансы сходятся, «Не сходится» не появляется", () => {
+    const event = { participants: [gosha, owner, anna], blocks: [block("food", [item("Гречка", { cost: 10, buyerUserId: "g" })])] };
+    const plan = settle(event);
+    // 3,33(3) каждому: лишняя копейка — первому из равных.
+    assert.deepEqual(plan.people.map((p) => p.balance), [6.67, -3.33, -3.34]);
+    assert.equal(plan.unallocated, 0);
+    assert.deepEqual(plan.people.map((p) => [p.paid, p.share]), [[10, 3.33], [0, 3.33], [0, 3.34]]);
+  });
+});
+
 describe("покупки для активностей", () => {
   test("цена делится на записавшихся, кто едет", () => {
     const event = trip();
@@ -111,12 +122,14 @@ describe("бензин", () => {
   const car = (data, claims) => item("Toyota Hilux", { transportType: "car", fuelBuyerUserId: "Я", ...data }, claims);
   const balances = (plan) => Object.fromEntries(plan.people.map((p) => [p.userId, p.balance]));
 
-  test("туда-обратно: половина на едущих туда, половина — на едущих обратно, водитель в обе стороны", () => {
+  test("туда-обратно: половина на едущих туда, половина — на едущих обратно, водитель записан в обе стороны", () => {
     const event = {
       participants: people,
       blocks: [
         block("transport", [
           car({ direction: "both", fuelCost: 4000 }, [
+            ["book_seat", me],
+            ["book_seat_back", me],
             ["book_seat", petya],
             ["book_seat", vanya],
             ["book_seat", zhenya],
@@ -135,11 +148,15 @@ describe("бензин", () => {
     assert.deepEqual([fuel.split, fuel.count, fuel.countBack, fuel.payer], ["roundTrip", 4, 4, "Я"]);
   });
 
-  test("в одну сторону: на всех едущих вместе с водителем, старые отметки не влияют", () => {
+  test("в одну сторону: на всех записавшихся вместе с водителем, старые отметки не влияют", () => {
     for (const old of [{}, { sharedFuel: true }, { driverPays: false }, { driverPays: true, sharedFuel: true }]) {
       const event = {
         participants: [me, petya, vanya],
-        blocks: [block("transport", [car({ fuelCost: 60, ...old }, [["book_seat", petya], ["book_seat", vanya]])])],
+        blocks: [
+          block("transport", [
+            car({ fuelCost: 60, ...old }, [["book_seat", me], ["book_seat", petya], ["book_seat", vanya]]),
+          ]),
+        ],
       };
       assert.deepEqual(balances(settle(event)), { Я: 40, Петя: -20, Ваня: -20 }, JSON.stringify(old));
       const [fuel] = expenses(event);
@@ -153,11 +170,16 @@ describe("бензин", () => {
       participants: [me, petya, notGoing],
       blocks: [
         block("transport", [
-          // 100,01: туда 50,01 на водителя и Петю, обратно 50 — только водителю
-          // (Лёша не едет; запись «обратно» у машины в одну сторону не считается).
-          // Водитель: заплатил 110,01, доля 25,01 + 50 + 10.
-          car({ direction: "both", fuelCost: 100.01 }, [["book_seat", petya], ["book_seat_back", notGoing]]),
-          car({ direction: "there", fuelCost: 10 }, [["book_seat_back", petya]]),
+          // 100,01: туда 50,01 на водителя и Петю (копейка — водителю, он записан первым),
+          // обратно 50 — только водителю (Лёша не едет; запись «обратно» у машины
+          // в одну сторону не считается). Водитель: заплатил 110,01, доля 25,01 + 50 + 10.
+          car({ direction: "both", fuelCost: 100.01 }, [
+            ["book_seat", me],
+            ["book_seat", petya],
+            ["book_seat_back", me],
+            ["book_seat_back", notGoing],
+          ]),
+          car({ direction: "there", fuelCost: 10 }, [["book_seat", me], ["book_seat_back", petya]]),
         ]),
       ],
     };
@@ -166,15 +188,55 @@ describe("бензин", () => {
     assert.equal(plan.unallocated, 0);
   });
 
-  test("никто не едет и водитель не указан — бензин не распределён", () => {
+  test("кто платил за бензин, но не записался в машину, доли не платит", () => {
+    const event = {
+      participants: [me, petya, vanya],
+      blocks: [
+        block("transport", [
+          car({ fuelCost: 60 }, [["book_seat", petya], ["book_seat", vanya]]),
+          // Туда-обратно: туда записан только Петя, обратно никто — половина не распределена.
+          car({ direction: "both", fuelCost: 20 }, [["book_seat", petya]]),
+        ]),
+      ],
+    };
+    const plan = settle(event);
+    assert.deepEqual(balances(plan), { Я: 80, Петя: -40, Ваня: -30 });
+    assert.equal(plan.unallocated, 10);
+    assert.deepEqual(
+      expenses(event).map((e) => [e.split, e.count, e.countBack]),
+      [["car", 2, undefined], ["roundTrip", 1, 0]]
+    );
+  });
+
+  test("кто платил за бензин, не указано — бензин в расчёт не входит", () => {
     const event = {
       participants: [me, petya],
       blocks: [block("transport", [car({ direction: "both", fuelCost: 80, fuelBuyerUserId: undefined }, [["book_seat", petya]])])],
     };
     const plan = settle(event);
-    // Туда 40 платит Петя, обратно никого; заплатившего нет — минус 40.
-    assert.deepEqual(balances(plan), { Я: 0, Петя: -40 });
-    assert.equal(plan.unallocated, -40);
+    assert.deepEqual(balances(plan), { Я: 0, Петя: 0 });
+    assert.equal(plan.unallocated, 0);
+    assert.equal(plan.totalSpent, 0);
+    const [fuel] = expenses(event);
+    assert.deepEqual([fuel.amount, fuel.payer, fuel.split, fuel.count], [80, "", "none", 0]);
+  });
+
+  test("бензин округляется один раз, в копейках: балансы сходятся до копейки", () => {
+    // 100,01 на троих по порядку записи: Петя 33,34, Ваня 33,34, Я 33,33; еда 0,03 — по 0,01.
+    // Раньше money.ts округлял бензин отдельно от остального, и баланс мог уйти на 0,01.
+    const event = {
+      participants: [me, petya, vanya],
+      blocks: [
+        block("transport", [car({ fuelCost: 100.01 }, [["book_seat", petya], ["book_seat", vanya], ["book_seat", me]])]),
+        block("food", [item("Гречка", { cost: 0.03, buyerUserId: "Петя" })]),
+      ],
+    };
+    const plan = settle(event);
+    assert.deepEqual(balances(plan), { Я: 66.67, Петя: -33.32, Ваня: -33.35 });
+    assert.equal(plan.unallocated, 0);
+    assert.equal(plan.totalSpent, 100.04);
+    const mine = plan.people.find((p) => p.userId === "Я");
+    assert.deepEqual([mine.paid, mine.share], [100.01, 33.34]);
   });
 });
 
@@ -188,6 +250,7 @@ describe("список расходов", () => {
       ]),
       block("transport", [
         item("Шкода", { transportType: "car", fuelCost: 60, fuelBuyerUserId: "o", driverPays: true }, [
+          ["book_seat", owner],
           ["book_seat", gosha],
           ["book_seat", anna],
         ]),
@@ -201,11 +264,35 @@ describe("список расходов", () => {
         ["Рафтинг", 40, "Аня", "optIn", 1],
         ["Гречка", 30, "Гоша", "byDays", 3],
         ["Плёнка", 20, "Owner", "optIn", 2],
-        ["Тент", 12, "", "all", 3],
+        ["Тент", 12, "", "none", 0],
         ["Горелка", 5, "", "none", 0],
       ]
     );
-    // Тент без плательщика и горелка не на кого — расчёт это видит.
-    assert.notEqual(settle(event).unallocated, 0);
+    // Тент без плательщика в расчёт не входит; горелку платил не едущий Лёша, её не покупают.
+    assert.equal(settle(event).unallocated, 0);
+  });
+
+  test("покупка без плательщика никому не начисляется и не путает «не распределено»", () => {
+    const event = trip();
+    event.blocks.push(
+      block("food", [item("Помидоры", { cost: 15 }), item("Огурцы", { cost: 12, buyerUserId: "" })]),
+      block("alcohol", [item("Вино", { cost: 40 })]),
+      block("activities", [
+        item("Баня", { cost: 300, buyerUserId: "o" }),
+        item("Каток", { cost: 90 }, [["opt_in", gosha], ["opt_in", anna]]),
+      ])
+    );
+    const plan = settle(event);
+    // Остаётся только баня, на которую никто не записался.
+    assert.equal(plan.unallocated, 300);
+    assert.equal(plan.totalSpent, 350);
+    const by = Object.fromEntries(plan.people.map((p) => [p.userId, p.balance]));
+    assert.deepEqual(by, { g: 10, o: 310, a: -20 });
+    const split = Object.fromEntries(expenses(event).map((e) => [e.name, [e.payer, e.split, e.count]]));
+    assert.deepEqual(split["Помидоры"], ["", "none", 0]);
+    assert.deepEqual(split["Огурцы"], ["", "none", 0]);
+    assert.deepEqual(split["Вино"], ["", "none", 0]);
+    assert.deepEqual(split["Каток"], ["", "none", 0]);
+    assert.deepEqual(split["Баня"], ["Owner", "optIn", 0]);
   });
 });

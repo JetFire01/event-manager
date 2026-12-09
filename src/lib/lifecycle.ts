@@ -1,7 +1,7 @@
 // Что происходит с тусовкой после окончания: на следующий день бот один раз напоминает
 // должникам, через 30 дней тусовка уходит в архив (только чтение, переводы отмечать можно).
 // Здесь только расчёты без базы — их проверяют тесты; запуск — src/lib/lifecycle-jobs.ts.
-import { formatAmount } from "./overview.ts";
+import { currencyOf, formatMoney } from "./currency.ts";
 import { type PlanRow } from "./settlement.ts";
 
 export const ARCHIVE_AFTER_DAYS = 30;
@@ -70,12 +70,12 @@ export function reminderText(
   debtorId: string,
   pending: PlanRow[],
   nickname: Map<string, string>,
-  event: { id: string; title: string },
+  event: { id: string; title: string; currency?: string | null },
   appUrl?: string
 ): string | null {
   const rows = pending.filter((r) => r.fromUserId === debtorId && r.amount > 0);
   if (!rows.length) return null;
-  const lines = rows.map((r) => `• ${nickname.get(r.toUserId) ?? "?"} — ${formatAmount(r.amount)}`);
+  const lines = rows.map((r) => `• ${nickname.get(r.toUserId) ?? "?"} — ${formatMoney(r.amount, currencyOf(event.currency))}`);
   const link = appUrl ? `\n${appUrl.replace(/\/$/, "")}/event/${event.id}/money` : "";
   return (
     `Тусовка «${event.title}» закончилась. Осталось перевести:\n${lines.join("\n")}\n\n` +

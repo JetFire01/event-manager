@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import { useEventSync } from "@/hooks/useEventSync";
@@ -14,9 +14,10 @@ import {
   getEventDayDates,
 } from "@/lib/blocks";
 import { MealCell, groupMenuItems } from "@/components/MenuBlock";
-import { passengerSeats, seatLegs, tentSpots } from "@/lib/seats";
+import { carSeats, seatLegs, tentSpots } from "@/lib/seats";
 import { useLang, t, blockTitle } from "@/lib/i18n";
 import { useSurveyState } from "@/components/event/SurveyState";
+import { currencyOf, DEFAULT_CURRENCY, formatMoney, type Currency } from "@/lib/currency";
 
 interface BlockData {
   id: string;
@@ -47,10 +48,21 @@ interface ParticipantData {
 
 interface EventInfo {
   id: string;
+  currency?: string;
   lastActivity: string;
   createdBy: string | null;
   blocks: BlockData[];
   participants: (ParticipantData & { user: { id: string; nickname: string } })[];
+}
+
+// Валюта тусовки для цен в опроснике (страница живёт вне EventProvider).
+const SurveyCurrency = createContext<Currency>(DEFAULT_CURRENCY);
+
+// «120 BYN»; старое значение не числом — как было, с кодом валюты.
+function Money({ value }: { value: unknown }) {
+  const currency = useContext(SurveyCurrency);
+  const n = typeof value === "number" ? value : Number(String(value).replace(",", "."));
+  return <>{Number.isFinite(n) ? formatMoney(n, currency) : `${value}\u00a0${currency}`}</>;
 }
 
 export default function SurveyPage() {
@@ -61,6 +73,7 @@ export default function SurveyPage() {
   const { lang } = useLang();
   const survey = useSurveyState();
   const [blocks, setBlocks] = useState<BlockData[]>([]);
+  const [currency, setCurrency] = useState<Currency>(DEFAULT_CURRENCY);
   const [participants, setParticipants] = useState<
     EventInfo["participants"]
   >([]);
@@ -84,6 +97,7 @@ export default function SurveyPage() {
     if (res.ok) {
       const data: EventInfo = await res.json();
       setBlocks(data.blocks);
+      setCurrency(currencyOf(data.currency));
       setParticipants(data.participants);
       setCreatedBy(data.createdBy ?? null);
       setLastActivity(data.lastActivity);
@@ -326,6 +340,7 @@ export default function SurveyPage() {
   }
 
   return (
+    <SurveyCurrency.Provider value={currency}>
     <div className="space-y-6">
       <h1 className="text-2xl font-bold">{t("survey.title", lang)}</h1>
 
@@ -440,6 +455,7 @@ export default function SurveyPage() {
         </Button>
       </div>
     </div>
+    </SurveyCurrency.Provider>
   );
 }
 
@@ -530,6 +546,15 @@ function BlockSurvey({
     const cars = legsOf("car");
     const others = legsOf("other");
     const hasCars = cars.length > 0;
+    // В каждую сторону — один транспорт: записан туда — «Сесть» туда больше нигде нет.
+    const myDirections = new Set(
+      block.items.flatMap((item) => {
+        const legs = seatLegs(JSON.parse(item.data));
+        return legs
+          .filter((leg) => item.claims.some((c) => c.claimType === leg.claimType && c.user.id === userId))
+          .map((leg) => leg.direction);
+      })
+    );
 
     return (
       <Card>
@@ -566,7 +591,7 @@ function BlockSurvey({
           <div className="mt-3">
             <p className="text-sm text-text-secondary mb-2">{t("survey.availableCars", lang)}</p>
             {cars.map(({ item, data, leg, key, label, riders, myBooking }) => {
-              const available = passengerSeats(data) - riders.length;
+              const available = carSeats(data) - riders.length;
 
               return (
                 <div
@@ -586,7 +611,7 @@ function BlockSurvey({
                     )}
                     {data.fuelCost && (
                       <p className="text-xs text-text-secondary">
-                        {t("common.priceLabel", lang)} – {data.fuelCost} ({t("common.fuelLabel", lang).toLowerCase()})
+                        {t("common.priceLabel", lang)} – <Money value={data.fuelCost} /> ({t("common.fuelLabel", lang).toLowerCase()})
                       </p>
                     )}
                     {riders.length > 0 && (
@@ -601,7 +626,7 @@ function BlockSurvey({
                     <Button size="sm" variant="destructive" onClick={() => onRemoveClaim(myBooking.id)}>
                       {t("survey.cancelSeat", lang)}
                     </Button>
-                  ) : available > 0 ? (
+                  ) : available > 0 && !myDirections.has(leg.direction) ? (
                     <Button size="sm" variant="secondary" onClick={() => onClaim(item.id, leg.claimType)}>
                       {t("survey.sit", lang)}
                     </Button>
@@ -622,7 +647,7 @@ function BlockSurvey({
                     <span className="text-sm font-medium">{item.name}</span>
                     {label && <span className="text-xs text-text-secondary ml-2">{label}</span>}
                     {data.cost && (
-                      <span className="text-text-secondary text-sm ml-2">{t("common.priceLabel", lang)} – {data.cost}</span>
+                      <span className="text-text-secondary text-sm ml-2">{t("common.priceLabel", lang)} – <Money value={data.cost} /></span>
                     )}
                     {data.notes && (
                       <p className="text-xs text-text-tertiary">{data.notes}</p>
@@ -639,7 +664,7 @@ function BlockSurvey({
                     <Button size="sm" variant="destructive" onClick={() => onRemoveClaim(myBooking.id)}>
                       {t("survey.cancelSeat", lang)}
                     </Button>
-                  ) : (
+                  ) : myDirections.has(leg.direction) ? null : (
                     <Button size="sm" variant="secondary" onClick={() => onClaim(item.id, leg.claimType)}>
                       {t("survey.sit", lang)}
                     </Button>
@@ -743,7 +768,7 @@ function BlockSurvey({
                   </div>
                   {data.cost !== undefined && data.cost !== "" && (
                     <p className="text-xs text-text-secondary">
-                      {t("common.priceLabel", lang)} – {data.cost}
+                      {t("common.priceLabel", lang)} – <Money value={data.cost} />
                       {buyerLabel(participants, data.buyerUserId, data.buyerName) &&
                         ` (${buyerLabel(participants, data.buyerUserId, data.buyerName)})`}
                     </p>
@@ -797,7 +822,7 @@ function BlockSurvey({
                     <span className="text-text-secondary text-xs ml-2">({data.quantity})</span>
                   )}
                   {data.cost !== undefined && (
-                    <span className="text-accent text-xs ml-2">{t("common.priceLabel", lang)} – {data.cost}</span>
+                    <span className="text-accent text-xs ml-2">{t("common.priceLabel", lang)} – <Money value={data.cost} /></span>
                   )}
                   {buyerLabel(participants, data.buyerUserId, data.buyerName) && (
                     <span className="text-text-tertiary text-xs ml-1">
@@ -889,7 +914,7 @@ function BlockSurvey({
                 )}
                 {data.cost !== undefined && data.cost !== "" && (
                   <span className="text-accent ml-2">
-                    {t("common.priceLabel", lang)} – {data.cost}
+                    {t("common.priceLabel", lang)} – <Money value={data.cost} />
                     {buyerLabel(participants, data.buyerUserId, data.buyerName) && (
                       <span className="text-text-secondary">
                         {" "}({buyerLabel(participants, data.buyerUserId, data.buyerName)})
@@ -1003,7 +1028,7 @@ function AlcoholBlockSurvey({
                 >
                   {item.name}
                   {data.cost !== undefined && (
-                    <span className="ml-1 opacity-70">{t("common.priceLabel", lang)} – {data.cost}</span>
+                    <span className="ml-1 opacity-70">{t("common.priceLabel", lang)} – <Money value={data.cost} /></span>
                   )}
                 </button>
               );
@@ -1084,7 +1109,7 @@ function AlcoholBlockSurvey({
             const data = JSON.parse(item.data);
             return data.cost ? (
               <p key={item.id} className="text-xs text-text-secondary">
-                {item.name}: {t("common.priceLabel", lang)} – {data.cost}
+                {item.name}: {t("common.priceLabel", lang)} – <Money value={data.cost} />
               </p>
             ) : null;
           })}
@@ -1134,7 +1159,7 @@ function FoodBlockSurvey({
                     )}
                     {data.cost !== undefined && data.cost !== "" && (
                       <span className="text-accent ml-2">
-                        {t("common.priceLabel", lang)} – {data.cost}
+                        {t("common.priceLabel", lang)} – <Money value={data.cost} />
                         {buyerLabel(participants, data.buyerUserId, data.buyerName) && (
                           <span className="text-text-secondary">
                             {" "}({buyerLabel(participants, data.buyerUserId, data.buyerName)})

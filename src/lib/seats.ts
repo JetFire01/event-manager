@@ -1,8 +1,9 @@
 type SeatData = { transportType?: string; totalSeats?: number };
 
-// Сколько пассажиров помещается в машину. «Всего мест» считается вместе с водителем.
-export function passengerSeats(data: SeatData): number {
-  return (data.totalSeats || 4) - 1;
+// Сколько человек помещается в машину. Водителя автоматически не сажаем: кто
+// зарегистрировал машину или платит за бензин, записывается сам, как все.
+export function carSeats(data: SeatData): number {
+  return data.totalSeats || 4;
 }
 
 export function tentSpots(data: SeatData): number {
@@ -44,6 +45,11 @@ export function seatLegs(data: Record<string, unknown>): SeatLeg[] {
   return [{ direction: data.direction === "back" ? "back" : "there", claimType: "book_seat", ...there }];
 }
 
+// В какую сторону ведёт заявка на место; null — не заявка на место у этого транспорта.
+export function seatDirection(data: Record<string, unknown>, claimType: string): Direction | null {
+  return seatLegs(data).find((leg) => leg.claimType === claimType)?.direction ?? null;
+}
+
 // Предел заявок такого типа на позицию; null — без ограничения.
 export function claimLimit(
   blockType: string,
@@ -55,7 +61,7 @@ export function claimLimit(
     (claimType === "book_seat" || claimType === BACK_SEAT) &&
     data.transportType === "car"
   ) {
-    return passengerSeats(data);
+    return carSeats(data);
   }
   if (blockType === "tent" && claimType === "book_spot") return tentSpots(data);
   return null;

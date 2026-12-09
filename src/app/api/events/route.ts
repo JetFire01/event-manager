@@ -4,6 +4,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { BLOCK_TYPES, EVENT_SECTION_BLOCKS } from "@/lib/blocks";
 import { generateUniqueCode, hashPassword, validatePassword } from "@/lib/event-access";
 import { addPeopleToEvent, normalizeUsername } from "@/lib/invites";
+import { currencyOf, isCurrency } from "@/lib/currency";
 
 // Список ивентов — только те, где пользователь участник.
 // Чужие ивенты не видны: к ним присоединяются по номеру (/api/events/join).
@@ -63,6 +64,9 @@ export async function POST(request: NextRequest) {
     }
     passwordHash = await hashPassword(password);
   }
+  if (body.currency !== undefined && !isCurrency(body.currency)) {
+    return NextResponse.json({ error: "Валюта — BYN, USD или CHF" }, { status: 400 });
+  }
   const code = await generateUniqueCode();
 
   if (!title || typeof title !== "string" || title.trim().length < 2) {
@@ -105,6 +109,7 @@ export async function POST(request: NextRequest) {
         createdBy: user.userId,
         code,
         passwordHash,
+        currency: currencyOf(body.currency),
       },
     });
 

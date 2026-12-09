@@ -1,7 +1,8 @@
 // Раздел «Транспорт»: машины и другой транспорт по направлению «Туда / Обратно»,
 // кто остался без места. Только чтение. Транспорт «туда и обратно» — одна позиция,
 // но в списке он виден в обе стороны, у каждой свои пассажиры (seatLegs).
-import { passengerSeats, seatLegs, type Direction } from "./seats.ts";
+// Водитель (кто платит за бензин) в машину сам не попадает — записывается, как все.
+import { carSeats, seatLegs, type Direction } from "./seats.ts";
 import { eventDates, type PresenceEvent } from "./presence.ts";
 
 interface Claim {
@@ -35,8 +36,8 @@ export interface Vehicle {
   driverName: string;
   claimType: string; // какой заявкой записываются на эту сторону
   passengers: { id: string; nickname: string; claimId: string }[];
-  seats: number; // всего мест вместе с водителем (только машины)
-  taken: number; // занято вместе с водителем
+  seats: number; // всего мест (только машины)
+  taken: number; // сколько записалось
   data: Record<string, unknown>;
 }
 
@@ -70,7 +71,7 @@ export function vehicles(event: TransportEvent): Vehicle[] {
       const isCar = data.transportType === "car";
       const driverId = isCar ? str(data.fuelBuyerUserId) : "";
       const driverName = isCar ? names.get(driverId) || str(data.fuelBuyerName) : "";
-      const seats = isCar ? passengerSeats(data) + 1 : 0;
+      const seats = isCar ? carSeats(data) : 0;
       const legs = seatLegs(data);
       return legs.map((leg) => {
         const passengers = item.claims
@@ -91,7 +92,7 @@ export function vehicles(event: TransportEvent): Vehicle[] {
           claimType: leg.claimType,
           passengers,
           seats,
-          taken: isCar ? passengers.length + 1 : passengers.length,
+          taken: passengers.length,
           data,
         };
       });
@@ -119,12 +120,6 @@ export function buildTransport(event: TransportEvent, direction: Direction, date
   const seated = new Set<string>();
   for (const v of all) {
     for (const p of v.passengers) seated.add(p.id);
-    if (v.driverId) seated.add(v.driverId);
-    // У старых машин водитель записан только ником.
-    if (!v.driverId && v.driverName) {
-      const p = event.participants.find((x) => x.user.nickname === v.driverName);
-      if (p) seated.add(p.user.id);
-    }
   }
 
   const groups = new Map<string, string[]>();

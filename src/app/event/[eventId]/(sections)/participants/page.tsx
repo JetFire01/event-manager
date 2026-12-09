@@ -2,11 +2,10 @@
 
 import { useMemo, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { EventParticipant, useEventDetails } from "@/components/event/EventContext";
+import { EventParticipant, useEventDetails, useMoney } from "@/components/event/EventContext";
 import { Card, ErrorText, Group, Row, SectionHeader } from "@/components/event/Section";
 import { Segmented } from "@/components/ui/Segmented";
 import { t, useLang, serverError } from "@/lib/i18n";
-import { formatAmount } from "@/lib/overview";
 import { settle } from "@/lib/settlement";
 
 type Filter = "all" | "yes" | "no" | "unknown";
@@ -78,6 +77,7 @@ export default function ParticipantsPage() {
 }
 
 function ParticipantRow({ p, balance, lang }: { p: EventParticipant; balance: number; lang: Lang }) {
+  const fmt = useMoney();
   const s = status(p);
   const dot = { yes: "bg-positive", no: "bg-text-tertiary", unknown: "bg-notice" }[s];
   const filled = !!p.surveyDoneAt; // нажал «Сохранить ответы»
@@ -102,7 +102,7 @@ function ParticipantRow({ p, balance, lang }: { p: EventParticipant; balance: nu
           rounded > 0 ? "text-positive" : rounded < 0 ? "text-negative" : "text-text-tertiary"
         }`}
       >
-        {rounded === 0 ? "—" : `${rounded > 0 ? "+" : ""}${formatAmount(balance)}`}
+        {rounded === 0 ? "—" : `${rounded > 0 ? "+" : ""}${fmt(balance)}`}
       </span>
     </div>
   );

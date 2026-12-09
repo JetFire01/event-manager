@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useEventSync } from "@/hooks/useEventSync";
+import { currencyOf, formatMoney, type Currency } from "@/lib/currency";
 
 // Тусовка целиком, как её отдаёт GET /api/events/[id].
 export interface EventClaim {
@@ -40,6 +41,7 @@ export interface EventDetails {
   id: string;
   code: string | null;
   hasPassword: boolean;
+  currency?: string; // BYN, USD или CHF — см. src/lib/currency.ts
   title: string;
   description: string | null;
   eventTypeId: string | null;
@@ -96,4 +98,15 @@ export function EventProvider({ eventId, children }: { eventId: string; children
 
 export function useEventDetails() {
   return useContext(EventContext);
+}
+
+// Валюта тусовки для сумм в разделах.
+export function useCurrency(): Currency {
+  return currencyOf(useContext(EventContext).event?.currency);
+}
+
+// Сумма с кодом валюты тусовки: money(28.18) → «28.18 BYN».
+export function useMoney(): (value: number) => string {
+  const currency = useCurrency();
+  return (value) => formatMoney(value, currency);
 }

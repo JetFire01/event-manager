@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { touchEvent } from "@/lib/activity";
 import { getCurrentUser } from "@/lib/auth";
 import { isParticipant, rejectIfArchived } from "@/lib/event-access";
-import { claimLimit } from "@/lib/seats";
+import { claimLimit, seatDirection } from "@/lib/seats";
 
 export async function POST(
   request: NextRequest,
@@ -38,10 +38,25 @@ export async function POST(
     return NextResponse.json({ error: "Позиция не найдена" }, { status: 404 });
   }
 
-  const limit = claimLimit(blockItem.block.type, claimType, JSON.parse(blockItem.data));
+  const itemData = JSON.parse(blockItem.data);
+  const limit = claimLimit(blockItem.block.type, claimType, itemData);
+  // В каждую сторону — только один транспорт: чтобы пересесть, сначала «Не поеду» в текущем.
+  const direction = blockItem.block.type === "transport" ? seatDirection(itemData, claimType) : null;
 
-  // Подсчёт мест и запись — в одной транзакции, иначе двое разом займут последнее место.
-  const claim = await prisma.$transaction(async (tx) => {
+  // Проверки и запись — в одной транзакции, иначе двое разом займут последнее место.
+  const result = await prisma.$transaction(async (tx) => {
+    if (direction) {
+      const mine = await tx.claim.findMany({
+        where: {
+          userId: user.userId,
+          blockItemId: { not: blockItemId },
+          blockItem: { block: { eventId, type: "transport" } },
+        },
+        select: { claimType: true, blockItem: { select: { name: true, data: true } } },
+      });
+      const taken = mine.find((c) => seatDirection(JSON.parse(c.blockItem.data), c.claimType) === direction);
+      if (taken) return { busy: taken.blockItem.name };
+    }
     if (limit !== null) {
       const others = await tx.claim.count({
         where: { blockItemId, claimType, userId: { not: user.userId } },
@@ -67,11 +82,18 @@ export async function POST(
       },
     });
   });
-  if (!claim) {
+  if (!result) {
     return NextResponse.json({ error: "Свободных мест нет" }, { status: 409 });
   }
+  if ("busy" in result) {
+    const where = direction === "back" ? "обратно" : "туда";
+    return NextResponse.json(
+      { error: `Вы уже едете ${where}: «${result.busy}». Чтобы пересесть, сначала нажмите там «Не поеду»` },
+      { status: 409 }
+    );
+  }
 
-  return NextResponse.json(claim);
+  return NextResponse.json(result);
 }
 
 export async function DELETE(

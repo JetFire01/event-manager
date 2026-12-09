@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import { addBlock, addItem, createApp, createEvent, people, sleep, waitFor } from "./helpers.mjs";
+import { createClient } from "@libsql/client";
 
 const app = await createApp();
 let owner, anna, boris, gosha, event;
@@ -229,4 +230,25 @@ test("создатель удаляет тусовку", async () => {
   assert.equal((await owner.del(event.url)).status, 200);
   assert.notEqual((await owner.get(event.url)).status, 200);
   assert.deepEqual((await anna.get("/api/events")).json, []);
+});
+
+test("валюта: по умолчанию BYN, выбирается при создании, менять может только организатор", async () => {
+  const plain = await createEvent(owner, { title: "Без валюты" });
+  assert.equal((await owner.get(plain.url)).json.currency, "BYN");
+  assert.equal((await owner.post("/api/events", { title: "Евро", currency: "EUR" })).status, 400);
+  const usd = await createEvent(owner, { title: "В долларах", currency: "USD" });
+  assert.equal((await owner.get(usd.url)).json.currency, "USD");
+
+  assert.equal((await anna.post("/api/events/join", { code: usd.code })).status, 201);
+  const set = (client, currency) => client.patch(usd.url, { currency });
+  assert.equal((await set(anna, "CHF")).status, 403);
+  assert.equal((await set(owner, "RUB")).status, 400);
+  assert.equal((await set(owner, "CHF")).status, 200);
+  assert.equal((await anna.get(usd.url)).json.currency, "CHF");
+
+  const db = createClient({ url: `file:${app.dbPath}` });
+  await db.execute({ sql: `UPDATE "Event" SET "archivedAt" = ? WHERE "id" = ?`, args: [new Date().toISOString(), usd.id] });
+  db.close();
+  assert.equal((await set(owner, "BYN")).status, 409);
+  assert.equal((await owner.get(usd.url)).json.currency, "CHF");
 });

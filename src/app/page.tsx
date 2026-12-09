@@ -17,6 +17,8 @@ import { AdminTab } from "@/components/AdminTab";
 import { TemplatesTab } from "@/components/templates/TemplatesTab";
 import { type TemplateData } from "@/components/templates/data";
 import { EventAccessFields, AccessMode, EVENT_PASSWORD_MIN } from "@/components/EventAccess";
+import { Segmented } from "@/components/ui/Segmented";
+import { CURRENCIES, DEFAULT_CURRENCY, type Currency } from "@/lib/currency";
 
 interface EventData {
   id: string;
@@ -585,6 +587,7 @@ function CreateEventModal({
   // Место, подставленное из шаблона: при смене шаблона меняется, только если его не правили.
   const [templatePlace, setTemplatePlace] = useState("");
   const [accessMode, setAccessMode] = useState<AccessMode>("open");
+  const [currency, setCurrency] = useState<Currency>(DEFAULT_CURRENCY);
   const [people, setPeople] = useState<PickedPerson[]>([]);
   const [password, setPassword] = useState("");
   const [templates, setTemplates] = useState<TemplateData[]>([]);
@@ -629,6 +632,7 @@ function CreateEventModal({
         description: description.trim() || undefined,
         datePlace: dates,
         eventTypeId: eventTypeId || undefined,
+        currency,
         password: accessMode === "password" ? password : undefined,
         invite: people.map((p) => p.username),
       }),
@@ -641,6 +645,7 @@ function CreateEventModal({
       setEventTypeId("");
       setTemplatePlace("");
       setAccessMode("open");
+      setCurrency(DEFAULT_CURRENCY);
       setPassword("");
       setPeople([]);
       onCreated(event.id);
@@ -673,6 +678,17 @@ function CreateEventModal({
           />
         </div>
         <DatePlaceFields value={dates} onChange={setDates} />
+        <div className="flex flex-col gap-1.5">
+          <span className="text-sm font-medium text-text-primary">{t("currency.title", lang)}</span>
+          <div>
+            <Segmented
+              label={t("currency.title", lang)}
+              value={currency}
+              onChange={setCurrency}
+              options={CURRENCIES.map((c) => ({ value: c, label: c }))}
+            />
+          </div>
+        </div>
         <div className="flex flex-col gap-1.5">
           <label className="text-sm font-medium text-text-primary">
             {t("templates.eventTypeOptional", lang)}

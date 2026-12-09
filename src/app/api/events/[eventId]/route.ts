@@ -4,6 +4,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { isParticipant, rejectIfArchived } from "@/lib/event-access";
 import { eventLastActivity } from "@/lib/activity";
 import { ITEM_ORDER } from "@/lib/event-load";
+import { isCurrency } from "@/lib/currency";
 
 export async function GET(
   _request: NextRequest,
@@ -103,6 +104,17 @@ export async function PATCH(
   const archived = await rejectIfArchived(eventId);
   if (archived) return archived;
 
+  // Валюту меняет только организатор; суммы не пересчитываются.
+  if (body.currency !== undefined) {
+    if (!isCurrency(body.currency)) {
+      return NextResponse.json({ error: "Валюта — BYN, USD или CHF" }, { status: 400 });
+    }
+    const current = await prisma.event.findUnique({ where: { id: eventId }, select: { createdBy: true } });
+    if (current?.createdBy !== user.userId) {
+      return NextResponse.json({ error: "Менять валюту может только организатор" }, { status: 403 });
+    }
+  }
+
   if (body.numDays !== undefined) {
     const n = Number(body.numDays);
     if (!Number.isInteger(n) || n < 1 || n > 60) {
@@ -125,6 +137,7 @@ export async function PATCH(
       ...(body.startDate !== undefined && { startDate: body.startDate }),
       ...(body.endDate !== undefined && { endDate: body.endDate }),
       ...(body.numDays !== undefined && { numDays: body.numDays }),
+      ...(body.currency !== undefined && { currency: body.currency }),
     },
   });
 

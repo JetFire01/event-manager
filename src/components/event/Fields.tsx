@@ -27,6 +27,7 @@ export function TextField({
   type = "text",
   autoFocus,
   suggestions,
+  suffix,
 }: {
   label: string;
   value: string;
@@ -35,6 +36,7 @@ export function TextField({
   type?: "text" | "number" | "date" | "time";
   autoFocus?: boolean;
   suggestions?: string[]; // подсказки при вводе (например, уже заведённые категории)
+  suffix?: string; // подпись справа от поля, например код валюты у цены
 }) {
   const id = useId();
   const listId = suggestions?.length ? `${id}-list` : undefined;
@@ -60,6 +62,7 @@ export function TextField({
         inputMode={type === "number" ? "decimal" : undefined}
         className={input}
       />
+      {suffix && <span className="flex-none text-[15px] text-text-secondary">{suffix}</span>}
     </FieldRow>
   );
 }

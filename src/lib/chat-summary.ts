@@ -4,7 +4,8 @@
 import { gearList } from "./gear.ts";
 import { purchases } from "./food.ts";
 import { eventEnd, eventPlace, eventStart } from "./lifecycle.ts";
-import { formatAmount, formatDateRange } from "./overview.ts";
+import { formatDateRange } from "./overview.ts";
+import { currencyOf, formatMoney } from "./currency.ts";
 import { type PlanRow } from "./settlement.ts";
 
 interface Claim {
@@ -16,6 +17,7 @@ interface Claim {
 export interface SummaryEvent {
   id: string;
   title: string;
+  currency?: string | null;
   startDate?: string | null;
   endDate?: string | null;
   blocks: {
@@ -48,7 +50,7 @@ function debtLines(event: SummaryEvent, pending: PlanRow[]): string[] {
   return capped(
     pending
       .filter((r) => r.amount > 0)
-      .map((r) => `• ${name.get(r.fromUserId) ?? "?"} → ${name.get(r.toUserId) ?? "?"}: ${formatAmount(r.amount)}`)
+      .map((r) => `• ${name.get(r.fromUserId) ?? "?"} → ${name.get(r.toUserId) ?? "?"}: ${formatMoney(r.amount, currencyOf(event.currency))}`)
   );
 }
 

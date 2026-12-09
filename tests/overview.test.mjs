@@ -67,8 +67,9 @@ describe("обзор: данные участника", () => {
     assert.deepEqual(data.ride, {
       name: "Шкода",
       driving: false,
-      companions: ["Owner", "Аня"],
-      seats: { taken: 2, total: 3 },
+      // Owner платит за бензин, но сам в машину не записан — его тут нет.
+      companions: ["Аня"],
+      seats: { taken: 2, total: 4 },
       departureDate: "2026-07-06",
     });
     assert.equal(data.selfTravel, false);
@@ -88,17 +89,20 @@ describe("обзор: данные участника", () => {
       paid: 30,
       share: 20,
       iOwe: [],
-      owedToMe: [{ from: "Аня", amount: 10 }],
+      owedToMe: [{ from: "Аня", amount: 10, sent: false }],
     });
   });
 
-  test("водитель видит свою машину и пассажиров, бензин — в своих покупках", () => {
+  test("водитель видит свою машину, только если записался в неё; бензин — в своих покупках", () => {
     const event = trip();
-    const car = JSON.parse(event.blocks[1].items[0].data);
-    event.blocks[1].items[0].data = JSON.stringify({ ...car, fuelCost: 60 });
+    const car = event.blocks[1].items[0];
+    car.data = JSON.stringify({ ...JSON.parse(car.data), fuelCost: 60 });
+    assert.equal(buildOverview(event, "o").ride, null);
+    car.claims.push({ id: "c-owner", claimType: "book_seat", user: owner.user });
     const data = buildOverview(event, "o");
     assert.equal(data.ride.driving, true);
     assert.deepEqual(data.ride.companions, ["Гоша", "Аня"]);
+    assert.deepEqual(data.ride.seats, { taken: 3, total: 4 });
     assert.deepEqual(
       data.buy.map((b) => [b.name, b.cost, b.fuel]),
       [["Шкода", 60, true], ["Плёнка", 20, false]]
@@ -109,20 +113,23 @@ describe("обзор: данные участника", () => {
   test("должник видит, кому переводит", () => {
     const data = buildOverview(trip(), "a");
     assert.deepEqual(data.money.iOwe, [
-      { to: "Гоша", amount: 10 },
-      { to: "Owner", amount: 10 },
+      { to: "Гоша", amount: 10, sent: false },
+      { to: "Owner", amount: 10, sent: false },
     ]);
     assert.equal(data.money.balance, -20);
     assert.equal(data.money.paid, 0);
     assert.equal(data.money.share, 20);
   });
 
-  test("отмеченный перевод уменьшает долг", () => {
+  test("отмеченный перевод уменьшает долг и остаётся в списке как переведённый", () => {
     const event = { ...trip(), transfers: [{ id: "t1", fromUserId: "a", toUserId: "g", amount: 10 }] };
     const anna = buildOverview(event, "a").money;
-    assert.deepEqual(anna.iOwe, [{ to: "Owner", amount: 10 }]);
+    assert.deepEqual(anna.iOwe, [
+      { to: "Owner", amount: 10, sent: false },
+      { to: "Гоша", amount: 10, sent: true },
+    ]);
     assert.equal(anna.balance, -10);
-    assert.deepEqual(buildOverview(event, "g").money.owedToMe, []);
+    assert.deepEqual(buildOverview(event, "g").money.owedToMe, [{ from: "Аня", amount: 10, sent: true }]);
     assert.equal(buildOverview(event, "g").money.balance, 0);
   });
 

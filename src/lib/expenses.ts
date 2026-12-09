@@ -1,7 +1,8 @@
 // Раздел «Деньги»: список расходов и на кого каждый делится — по тем же правилам,
-// что и calculateFinances (money.ts). Только чтение.
+// что и settle (settlement.ts). Только чтение.
 import { calculateFinances } from "./money.ts";
 import { carFuel } from "./fuel.ts";
+import { hasPayer } from "./settlement.ts";
 
 type FinanceEvent = Parameters<typeof calculateFinances>[0];
 
@@ -10,9 +11,9 @@ export type SplitKind =
   | "all" // покупные вещи: поровну на всех, кто едет
   | "drinkers" // алкоголь: на тех, кто пьёт этот напиток
   | "optIn" // активности, пиротехника, плёнка: на записавшихся
-  | "car" // бензин машины в одну сторону: на едущих вместе с водителем (fuel.ts)
+  | "car" // бензин машины в одну сторону: на записавшихся в машину (fuel.ts)
   | "roundTrip" // бензин «туда и обратно»: пополам на едущих туда и на едущих обратно
-  | "none"; // в расчёте ни на кого не делится
+  | "none"; // в расчёте ни на кого не делится (в том числе — плательщик не указан)
 
 export interface Expense {
   id: string;
@@ -68,6 +69,11 @@ export function expenses(event: FinanceEvent): Expense[] {
           split = "optIn";
         }
         if (split === "all" || split === "byDays") count = attendees.length;
+        // Никто не указан плательщиком — в расчёт не входит (settle).
+        if (!hasPayer(data, "cost")) {
+          split = "none";
+          count = 0;
+        }
         list.push({
           id: item.id,
           name: item.name,
@@ -82,7 +88,14 @@ export function expenses(event: FinanceEvent): Expense[] {
   }
 
   const nickname = new Map(attendees.map((a) => [a.user.id, a.user.nickname]));
+  const fuelPayer = new Set(
+    event.blocks.flatMap((b) => b.items.filter((i) => hasPayer(parse(i.data), "fuel")).map((i) => i.id))
+  );
   for (const car of carFuel(event)) {
+    if (!fuelPayer.has(car.itemId)) {
+      list.push({ id: `${car.itemId}:fuel`, name: car.name, amount: car.amount, payer: "", split: "none", count: 0 });
+      continue;
+    }
     list.push({
       id: `${car.itemId}:fuel`,
       name: car.name,

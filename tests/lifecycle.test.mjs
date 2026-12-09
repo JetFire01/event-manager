@@ -59,11 +59,13 @@ describe("даты тусовки", () => {
     ];
     const text = reminderText("a", pending, names, { id: "ev1", title: "Сплав" }, "https://t.example/");
     assert.match(text, /«Сплав» закончилась/);
-    assert.match(text, /• Организатор — 1500\n/);
-    assert.match(text, /• Борис — 99[,.]5/);
+    assert.match(text, /• Организатор — 1500\u00a0BYN\n/);
+    assert.match(text, /• Борис — 99[,.]5\u00a0BYN/);
     assert.doesNotMatch(text, /— 10\b/);
     assert.ok(text.endsWith("\nhttps://t.example/event/ev1/money"), text);
     assert.equal(reminderText("o", pending, names, { id: "ev1", title: "Сплав" }), null);
+    const chf = reminderText("a", pending, names, { id: "ev1", title: "Сплав", currency: "CHF" });
+    assert.match(chf, /• Организатор — 1500\u00a0CHF\n/);
   });
 });
 
@@ -205,7 +207,7 @@ describe("напоминание о долгах", () => {
     await setDates(old, ago(12), ago(10));
 
     const [message] = await waitFor("напоминание Ане", () => about("Вчерашний сплав", people.anna.id).length && about("Вчерашний сплав", people.anna.id));
-    assert.match(message.text, /Осталось перевести:\n• Owner — 300/);
+    assert.match(message.text, /Осталось перевести:\n• Owner — 300\u00a0BYN/);
     assert.ok(message.text.endsWith(`${app.base}/event/${event.id}/money`), message.text);
 
     await sleep(2500); // ещё пара проверок — второго напоминания нет
@@ -218,7 +220,7 @@ describe("напоминание о долгах", () => {
     // В общий чат — кто кому переводит, один раз.
     const chat = about("Вчерашний сплав", -800).filter((m) => /закончилась/.test(m.text));
     assert.equal(chat.length, 1);
-    assert.match(chat[0].text, /^Тусовка «Вчерашний сплав» закончилась. Кто кому переводит:\n• Аня → Owner: 300\n/);
+    assert.match(chat[0].text, /^Тусовка «Вчерашний сплав» закончилась. Кто кому переводит:\n• Аня → Owner: 300\u00a0BYN\n/);
   });
 });
 

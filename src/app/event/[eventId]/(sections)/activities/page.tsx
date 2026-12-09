@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { EventParticipant, useEventDetails } from "@/components/event/EventContext";
+import { EventParticipant, useEventDetails, useMoney, useCurrency } from "@/components/event/EventContext";
 import { EditRow, EmptyCard, ErrorText, Group, GroupLabel, ItemCard, Pill, Row, SectionHeader } from "@/components/event/Section";
 import { PersonField, TextField } from "@/components/event/Fields";
 import { useItemActions } from "@/components/event/useItemActions";
@@ -10,7 +10,6 @@ import { Sheet, SheetGroup } from "@/components/ui/Sheet";
 import { TemplatePicker, useDirectory, type TemplatePreset } from "@/components/event/TemplatePicker";
 import { activitySummary, type ActivityTemplateData } from "@/lib/template-summary";
 import { plural, t, useLang } from "@/lib/i18n";
-import { formatAmount } from "@/lib/overview";
 import { Activity, activities } from "@/lib/activities";
 import { eventApi } from "@/lib/event-api";
 import { compact, numText, payerId, payerName, str, toNumber, withPayer } from "@/lib/items";
@@ -30,13 +29,14 @@ const formatDay = (date: string, lang: Lang, weekday = true) =>
 const whenText = (a: Activity, lang: Lang) => [a.date ? formatDay(a.date, lang) : "", a.time].filter(Boolean).join(", ");
 const seatsText = (n: number, lang: Lang) => plural(n, lang, ["место", "места", "мест"], ["spot", "spots"]);
 // «120, платил Аня» — покупки для активности.
-const costText = (a: Activity, people: EventParticipant[], lang: Lang) => {
+const costText = (a: Activity, people: EventParticipant[], lang: Lang, fmt: (n: number) => string) => {
   if (!a.cost) return "";
   const payer = payerName(people, a.data.buyerUserId, a.data.buyerName);
-  return payer ? `${formatAmount(a.cost)}, ${t("activities.paidBy", lang)} ${payer}` : formatAmount(a.cost);
+  return payer ? `${fmt(a.cost)}, ${t("activities.paidBy", lang)} ${payer}` : fmt(a.cost);
 };
 
 export default function ActivitiesPage() {
+  const fmt = useMoney();
   const { lang } = useLang();
   const { user } = useAuth();
   const { event } = useEventDetails();
@@ -90,7 +90,7 @@ export default function ActivitiesPage() {
                 sub={[
                   whenText(a, lang),
                   a.seats ? seatsText(a.seats, lang) : "",
-                  costText(a, event.participants, lang),
+                  costText(a, event.participants, lang, fmt),
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -134,8 +134,8 @@ export default function ActivitiesPage() {
         const sub = [
           a.notes,
           a.deadline ? `${t("activities.signUpUntil", lang)} ${formatDay(a.deadline, lang, false)}` : "",
-          costText(a, event.participants, lang),
-          a.cost && a.going.length ? `${formatAmount(a.cost / a.going.length)} ${t("activities.perPerson", lang)}` : "",
+          costText(a, event.participants, lang, fmt),
+          a.cost && a.going.length ? `${fmt(a.cost / a.going.length)} ${t("activities.perPerson", lang)}` : "",
         ]
           .filter(Boolean)
           .join(" · ");
@@ -209,6 +209,7 @@ function ActivitySheet({
   onClose: () => void;
   onSave: (name: string, data: Record<string, unknown>) => void;
 }) {
+  const currency = useCurrency();
   const initial = activity?.data ?? preset?.data ?? {};
   const [name, setName] = useState(activity?.name ?? preset?.name ?? "");
   const [notes, setNotes] = useState(str(initial.notes));
@@ -275,7 +276,7 @@ function ActivitySheet({
         <TextField label={t("activities.deadline", lang)} type="date" value={deadline} onChange={setDeadline} />
       </SheetGroup>
       <SheetGroup label={t("activities.priceHint", lang)}>
-        <TextField label={t("activities.price", lang)} type="number" value={cost} onChange={setCost} placeholder="0" />
+        <TextField label={t("activities.price", lang)} type="number" value={cost} onChange={setCost} placeholder="0" suffix={currency} />
         <PersonField
           label={t("activities.whoBought", lang)}
           value={buyer}

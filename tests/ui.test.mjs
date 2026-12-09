@@ -586,7 +586,7 @@ describe("опросник", () => {
   test("последнее место в машине: кто не успел, видит, что мест нет", async () => {
     const event = await trip("Машина");
     const transport = await addBlock(owner, event, "transport");
-    const car = await addItem(owner, event, transport, "Нива", { transportType: "car", totalSeats: 2 });
+    const car = await addItem(owner, event, transport, "Нива", { transportType: "car", totalSeats: 1 });
     await withScreen({ client: gosha }, async (s) => {
       await s.open(`${event.page}/survey`);
       await s.press("Пассажиром");
@@ -660,7 +660,7 @@ describe("ответы после опросника", () => {
     assert.deepEqual(JSON.parse(blocks.find((b) => b.id === block).config), DATES);
   });
 
-  test("транспорт: «Поеду», «Не поеду» и «Доберусь сам» без режима изменения", async () => {
+  test("транспорт: «Поеду», «Не поеду» и «Доберусь сам» без режима изменения, в каждую сторону — один транспорт", async () => {
     const event = await annaTrip("Как добираемся");
     const transport = await addBlock(owner, event, "transport");
     const car = await addItem(owner, event, transport, "Нива", {
@@ -675,14 +675,25 @@ describe("ответы после опросника", () => {
         .find((b) => b.id === transport)
         .items.flatMap((i) => i.claims.filter((c) => c.claimType === "book_seat").map(() => i.id));
 
+    // Кто платит за бензин, в машину сам не попадает: оба места свободны.
+    await withScreen({ client: owner }, async (s) => {
+      await s.open(`${event.page}/transport`);
+      await s.waitForText("Нива\n0/2", "Водитель");
+      assert.ok(await s.has("Поеду", "Нива"));
+    });
     await withScreen({ client: anna }, async (s) => {
+      const disabled = (inside) => s.page.$eval(s.control("Поеду", inside), (b) => b.disabled);
       await s.open(`${event.page}/transport`);
       await s.waitForText("Другой транспорт · 1", "Электричка");
       await s.press("Поеду", "Электричка");
       await waitFor("место в электричке", async () => (await seats()).includes(train));
-      await s.waitForText("Не поеду");
+      await s.waitForText("Не поеду", "Туда ты едешь: «Электричка». Чтобы пересесть, сначала нажми там «Не поеду».");
+      // Туда уже едет на электричке — в машину туда не сесть.
+      assert.equal(await disabled("Нива"), true);
       await s.press("Не поеду", "Электричка");
       await waitFor("место освободилось", async () => (await seats()).length === 0);
+      await waitFor("машина снова доступна", async () => !(await disabled("Нива")));
+      assert.ok(!(await s.sees("Туда ты едешь")));
 
       await s.press("Поеду", "Нива");
       await waitFor("место в машине", async () => (await seats()).includes(car));
@@ -976,17 +987,17 @@ describe("страница тусовки", () => {
       await s.page.select('select[aria-label="Кто покупал"]', ownerId);
       await s.press("Добавить", "Новая активность");
       await s.waitForNoText("Новая активность");
-      await s.waitForText("90, платил Owner");
+      await s.waitForText("90\u00a0BYN, платил Owner");
       await s.press("Готово");
       await s.press("Я участвую");
-      await s.waitForText("Ты идёшь", "90 с человека");
+      await s.waitForText("Ты идёшь", "90\u00a0BYN с человека");
       // Гоша записался — цена делится на двоих.
       const { blocks } = (await owner.get(event.url)).json;
       const [item] = blocks.find((b) => b.type === "activities").items;
       assert.deepEqual(JSON.parse(item.data), { cost: 90, buyerUserId: ownerId, buyerName: "Owner" });
       const claim = { blockItemId: item.id, claimType: "opt_in" };
       assert.equal((await gosha.post(`${event.url}/claims`, claim)).status, 200);
-      await waitFor("цена на двоих", () => s.sees("45 с человека"), 20_000);
+      await waitFor("цена на двоих", () => s.sees("45\u00a0BYN с человека"), 20_000);
     });
     await withScreen({ client: gosha }, async (s) => {
       await s.open(`${event.page}/money`);
@@ -1010,6 +1021,7 @@ describe("страница тусовки", () => {
       await s.fill(s.hinted("Toyota Hilux"), "Хайлюкс");
       await s.press("Туда-обратно");
       await s.waitForText("Обратная дорога", "половина делится на тех, кто едет туда");
+      await s.waitForText("Водитель записывается сам, как все");
       await s.fill('input[aria-label="Сумма за бензин"]', "90");
       await s.page.select('select[aria-label="Кто заплатил"]', ownerId);
       await s.press("Добавить", "Новый транспорт");
@@ -1027,11 +1039,17 @@ describe("страница тусовки", () => {
       assert.equal((await anna.post(`${event.url}/claims`, claim)).status, 200);
 
       await s.press("Готово");
-      await waitFor("Аня едет туда", () => s.sees("Хайлюкс\n2/4"), 20_000);
-      assert.ok(!(await s.sees("Без места")));
+      // Водитель в машину сам не попадает: туда едет только Аня, Owner — без места.
+      await waitFor("Аня едет туда", () => s.sees("Хайлюкс\n1/4"), 20_000);
+      await s.waitForText("Без места · 1");
+      await s.press("Поеду", "Хайлюкс");
+      await s.waitForText("Хайлюкс\n2/4");
+      await s.waitForNoText("Без места");
       await s.press("Обратно");
-      // Обратно Аня не записана: в машине только водитель, Аня — без места.
-      await s.waitForText("Хайлюкс\n1/4", "пока никто", "Без места · 1");
+      // Обратно никто не записан: оба без места. Owner едет обратно, Аня — нет.
+      await s.waitForText("Хайлюкс\n0/4", "пока никто", "Без места · 2");
+      await s.press("Поеду", "Хайлюкс");
+      await s.waitForText("Хайлюкс\n1/4", "Без места · 1");
     });
     await withScreen({ client: anna }, async (s) => {
       // Туда 45 на Owner и Аню, обратно 45 — только Owner.
@@ -1110,7 +1128,7 @@ describe("страница тусовки", () => {
         ["transport", ["Транспорт", "Нива"]],
         ["lodging", ["Ночлег", "Шатёр"]],
         ["items", ["Везу", "1 вещь"]],
-        ["money", ["Баланс", "6"]],
+        ["money", ["Должны", "+6\u00a0BYN"]],
       ]);
       const groups = await s.page.$$eval("main h3", (list) =>
         list.map((h) => [
@@ -1119,16 +1137,101 @@ describe("страница тусовки", () => {
         ])
       );
       assert.deepEqual(groups, [
-        ["Дорога", [["Еду на", "Нива"], ["С тобой едут", "Owner · 1 из 3 мест"]]],
+        ["Дорога", [["Еду на", "Нива"], ["С тобой едут", "пока никого · 1 из 4 мест"]]],
         ["Ночлег", [["Шатёр", "1 из 3 мест"]]],
-        ["Беру с собой", [["Котелок", "2 шт"]]],
-        ["Покупаю", [["Хлеб · 2 батона", "Еда и продукты", "12"]]],
-        ["Деньги", [["Owner → тебе", "6"], ["Оплачено тобой", "12"], ["Твоя доля расходов", "6"]]],
+        ["Расходы", [["Хлеб · 2 батона", "Еда и продукты", "12\u00a0BYN"]]],
+        ["Деньги", [["Owner → тебе", "ждём", "6\u00a0BYN"], ["Оплачено тобой", "12\u00a0BYN"], ["Твоя доля расходов", "6\u00a0BYN"]]],
       ]);
 
       await addItem(owner, event, food, "Сыр", { cost: 8, buyerUserId: goshaId });
       await waitFor("новая покупка", () => s.sees("Сыр"), 20_000);
-      await s.waitForText("Owner → тебе\n10");
+      await s.waitForText("Owner → тебе\nждём\n10\u00a0BYN");
+    });
+
+    await withScreen({ client: owner }, async (s) => {
+      await s.open(`${event.page}/overview`);
+      await s.waitForText("Должен\n−10\u00a0BYN", "Ты → Гоша\nждём\n10\u00a0BYN");
+      // «Я перевёл» в «Деньгах» — в «Обзоре» перевод остаётся, но уже со статусом.
+      assert.equal((await owner.post(`${event.url}/transfers`, { toUserId: goshaId, amount: 10 })).status, 201);
+      await s.open(`${event.page}/overview`);
+      await s.waitForText("Баланс\n0", "Ты → Гоша\n✓ переведено\n10\u00a0BYN");
+    });
+  });
+
+  test("ⓘ у ссылки-приглашения: подсказки — в окне, а не на странице", async () => {
+    const event = await annaTrip("Ссылка");
+    await withScreen({ client: owner, phone: true }, async (s) => {
+      await s.open(`${event.page}/overview`);
+      await s.waitForText("Скопировать ссылку");
+      assert.equal(await s.sees("Одно нажатие в Telegram"), false);
+      assert.equal(await s.sees("Общий чат"), false);
+      // Кнопка — слева от «Скопировать ссылку», в той же строке.
+      const info = await s.rect('button[aria-label="Подробнее"]');
+      const copy = await s.rect(s.control("Скопировать ссылку"));
+      assert.ok(info.right <= copy.left && info.top < copy.bottom && copy.top < info.bottom, JSON.stringify({ info, copy }));
+      await s.click('button[aria-label="Подробнее"]');
+      await s.waitForText(
+        "Одно нажатие в Telegram, и друг в тусовке. Без SMS и регистрации",
+        `Общий чат: добавьте @test_bot в чат компании и отправьте там /link ${event.code}`
+      );
+      await s.press("Закрыть");
+      await s.waitForNoText("Одно нажатие в Telegram");
+    });
+  });
+
+  test("полоса разделов: стрелка с той стороны, где есть ещё разделы", async () => {
+    const event = await annaTrip("Стрелки");
+    await withScreen({ client: owner, phone: true }, async (s) => {
+      await s.open(`${event.page}/overview`);
+      const arrows = () =>
+        s.page.$$eval("[data-nav-more]", (list) => list.map((b) => b.dataset.navMore));
+      await waitFor("стрелка вправо", async () => (await arrows()).join() === "right");
+      const scrollLeft = () => s.page.$eval("nav[aria-label=Разделы]", (n) => n.scrollLeft);
+      await s.click("[data-nav-more=right]");
+      await waitFor("полоса пролистана", async () => (await scrollLeft()) > 0);
+      await waitFor("стрелки с обеих сторон", async () => (await arrows()).join() === "left,right");
+      await s.page.$eval("nav[aria-label=Разделы]", (n) => n.scrollTo({ left: n.scrollWidth }));
+      await waitFor("в конце — только стрелка влево", async () => (await arrows()).join() === "left");
+    });
+  });
+
+  test("валюта: выбирается в «Новой тусовке», организатор меняет её в «Обзоре», суммы — с кодом", async () => {
+    const pressed = (s) => s.page.$eval('[role="group"][aria-label="Валюта"] [aria-pressed="true"]', (b) => b.textContent);
+    await withScreen({ client: owner }, async (s) => {
+      await s.open();
+      await s.press("Создать тусовку");
+      await s.fill(s.input("Название"), "Сплав в долларах");
+      assert.equal(await pressed(s), "BYN");
+      await s.press("USD");
+      await s.press("Создать");
+      await waitFor("опросник тусовки", () => /^\/event\/[^/]+\/survey$/.test(s.path()));
+      assert.equal((await owner.get(`/api/events/${s.path().split("/")[2]}`)).json.currency, "USD");
+    });
+
+    const event = await annaTrip("Валюта");
+    const food = (await owner.get(event.url)).json.blocks.find((b) => b.type === "food").id;
+    await addItem(owner, event, food, "Хлеб", { cost: 30, buyerUserId: ownerId });
+    await withScreen({ client: owner }, async (s) => {
+      await s.open(`${event.page}/overview`);
+      await s.waitForText("Должны\n+15\u00a0BYN");
+      assert.equal(await pressed(s), "BYN");
+      await s.press("CHF");
+      await s.waitForText("Должны\n+15\u00a0CHF", "Оплачено тобой\n30\u00a0CHF");
+      await s.open(`${event.page}/money`);
+      await s.waitForText("30\u00a0CHF", "15\u00a0CHF");
+    });
+    await withScreen({ client: anna }, async (s) => {
+      await s.open(`${event.page}/overview`);
+      await s.waitForText("Должен\n−15\u00a0CHF", "Ты → Owner\nждём\n15\u00a0CHF");
+      assert.equal(await s.page.$('[role="group"][aria-label="Валюта"]'), null);
+      // Поле цены — с кодом валюты справа.
+      await s.open(`${event.page}/food`);
+      await s.waitForText("Хлеб");
+      await s.press("Изменить", "Список покупок");
+      await s.click(s.label("Хлеб"));
+      await s.waitForText("Цена");
+      const suffix = await s.page.$eval('input[aria-label="Цена"]', (i) => i.nextElementSibling?.textContent);
+      assert.equal(suffix, "CHF");
     });
   });
 });

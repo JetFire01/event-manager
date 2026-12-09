@@ -1,7 +1,7 @@
-// Бензин машин. Делится на тех, кто едет в эту сторону, вместе с водителем (водитель —
-// тот, кто платил за бензин). У «туда и обратно» сумма вводится один раз и делится
-// пополам: половина — на едущих туда, половина — на едущих обратно. Копейки — первым
-// по списку (водитель, затем записавшиеся по порядку).
+// Бензин машин. Делится на тех, кто записался в машину в эту сторону. Кто платил за
+// бензин, в машину сам не попадает: если едет — записывается и платит долю, как все.
+// У «туда и обратно» сумма вводится один раз и делится пополам: половина — на едущих
+// туда, половина — на едущих обратно. Копейки — первым по списку записавшихся.
 // money.ts считает бензин по старым правилам; settlement.ts заменяет его долю этой.
 import { type calculateFinances } from "./money.ts";
 import { seatLegs, type Direction } from "./seats.ts";
@@ -11,14 +11,14 @@ type FinanceEvent = Parameters<typeof calculateFinances>[0];
 export interface FuelLeg {
   direction: Direction;
   amount: number;
-  riders: string[]; // userId тех, кто едет (и едет на тусовку), водитель первым
+  riders: string[]; // userId записавшихся (и едущих на тусовку) по порядку
 }
 
 export interface CarFuel {
   itemId: string;
   name: string;
   amount: number;
-  driverId: string; // "" — плательщик не указан или не едет
+  driverId: string; // кто платил за бензин; "" — не указан или не едет
   roundTrip: boolean;
   legs: FuelLeg[];
 }
@@ -71,10 +71,9 @@ export function carFuel(event: FinanceEvent): CarFuel[] {
           direction: leg.direction,
           amount: halves[i],
           riders: [
-            ...new Set([
-              ...(driverId ? [driverId] : []),
-              ...item.claims.filter((c) => c.claimType === leg.claimType && going.has(c.user.id)).map((c) => c.user.id),
-            ]),
+            ...new Set(
+              item.claims.filter((c) => c.claimType === leg.claimType && going.has(c.user.id)).map((c) => c.user.id)
+            ),
           ],
         })),
       });

@@ -84,10 +84,12 @@ describe("расчёты", () => {
     assert.match(text, /Едут \(1\): Аня\nЕщё не ответили \(1\): Борис\nНе едут: Вика\n/);
     assert.match(text, /Не хватает вещей:\n• Топор — никто не берёт\n• Пила — 1 из 3\n/);
     assert.match(text, /Никто не взялся купить:\n• Вода — 5 л\n/);
-    assert.match(text, /Кто кому переводит:\n• Борис → Аня: 250[.,]5\n/);
+    assert.match(text, /Кто кому переводит:\n• Борис → Аня: 250[.,]5\u00a0BYN\n/);
     assert.ok(text.endsWith("\nhttps://t.example/event/ev1"));
-    assert.match(chatDebtsText(sample, pending), /^Тусовка «Сплав» закончилась. Кто кому переводит:\n• Борис → Аня: 250/);
+    assert.match(chatDebtsText(sample, pending), /^Тусовка «Сплав» закончилась. Кто кому переводит:\n• Борис → Аня: 250[.,]5\u00a0BYN/);
     assert.equal(chatDebtsText(sample, []), null);
+    // Суммы — в валюте тусовки.
+    assert.match(chatDebtsText({ ...sample, currency: "USD" }, pending), /• Борис → Аня: 250[.,]5\u00a0USD/);
   });
 });
 

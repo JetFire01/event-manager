@@ -2,11 +2,10 @@
 
 import { ReactNode, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { useEventDetails } from "@/components/event/EventContext";
+import { useEventDetails, useMoney } from "@/components/event/EventContext";
 import { Card, EmptyCard, ErrorText, GroupLabel, NoticeBar, SectionHeader } from "@/components/event/Section";
 import { useItemActions } from "@/components/event/useItemActions";
 import { plural, t, useLang } from "@/lib/i18n";
-import { formatAmount } from "@/lib/overview";
 import { PlanRow, settle } from "@/lib/settlement";
 import { Expense, expenses } from "@/lib/expenses";
 import { eventApi } from "@/lib/event-api";
@@ -15,6 +14,7 @@ type Lang = "ru" | "en";
 const SHOWN = 6;
 
 export default function MoneyPage() {
+  const fmt = useMoney();
   const { lang } = useLang();
   const { user } = useAuth();
   const { event } = useEventDetails();
@@ -47,14 +47,14 @@ export default function MoneyPage() {
       <SectionHeader title={title} />
       {actions.error && <ErrorText>{actions.error}</ErrorText>}
       <Card className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-2">
-        <Tile label={t("money.spent", lang)} value={formatAmount(plan.totalSpent)} />
+        <Tile label={t("money.spent", lang)} value={fmt(plan.totalSpent)} />
         <Tile
           label={t("money.balance", lang)}
           tone={balanceTone}
-          value={mine ? formatAmount(mine.remaining) : "—"}
+          value={mine ? fmt(mine.remaining) : "—"}
           sub={
             mine
-              ? `${t("money.paid", lang)} ${formatAmount(mine.paid)} · ${t("money.share", lang)} ${formatAmount(mine.share)}`
+              ? `${t("money.paid", lang)} ${fmt(mine.paid)} · ${t("money.share", lang)} ${fmt(mine.share)}`
               : t("money.notGoing", lang)
           }
         />
@@ -72,7 +72,7 @@ export default function MoneyPage() {
       </Card>
 
       {Math.abs(plan.unallocated) >= 0.01 && (
-        <NoticeBar title={`${t("money.unallocated", lang)} · ${formatAmount(Math.abs(plan.unallocated))}`}>
+        <NoticeBar title={`${t("money.unallocated", lang)} · ${fmt(Math.abs(plan.unallocated))}`}>
           {t("money.unallocatedHint", lang)}
         </NoticeBar>
       )}
@@ -133,7 +133,7 @@ export default function MoneyPage() {
                 </span>
               </span>
               <span className="flex-none text-[15px] font-semibold text-text-primary tabular-nums">
-                {formatAmount(e.amount)}
+                {fmt(e.amount)}
               </span>
             </div>
           ))}
@@ -155,7 +155,7 @@ function Tile({ label, value, sub, tone = "" }: { label: string; value: string; 
     <div className="min-w-0 bg-surface rounded-[var(--radius-apple)] px-3 py-2.5">
       <div className="text-xs text-text-secondary">{label}</div>
       <div className={`mt-0.5 text-[22px] font-bold tabular-nums truncate ${tone || "text-text-primary"}`}>{value}</div>
-      {sub && <div className="text-[13px] text-text-secondary truncate">{sub}</div>}
+      {sub && <div className="text-[13px] text-text-secondary break-words">{sub}</div>}
     </div>
   );
 }
@@ -190,6 +190,7 @@ function TransferRow({
   onUndo: () => void;
 }) {
   const done = !!row.transferId;
+  const fmt = useMoney();
   const canUndo = done && (organizer || row.fromUserId === me || row.toUserId === me);
   let status;
   if (done)
@@ -218,12 +219,15 @@ function TransferRow({
   else status = <span className="text-[13px] font-semibold text-notice">{t("money.waitingOne", lang)}</span>;
 
   return (
-    <div className="ml-5 pr-5 py-2.5 grid grid-cols-[minmax(0,1fr)_auto_7.5rem] gap-x-4 items-center border-t border-border-light first:border-t-0">
+    // На телефоне статус — под суммой, иначе имена не помещаются; шире — отдельной колонкой.
+    <div className="ml-5 pr-5 py-2.5 grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_auto_7.5rem] gap-x-4 items-center border-t border-border-light first:border-t-0">
       <span className="min-w-0 text-[15px] text-text-primary break-words">
         {from} → {to}
       </span>
-      <span className="text-[15px] font-semibold text-text-primary tabular-nums">{formatAmount(row.amount)}</span>
-      <span className="justify-self-end">{status}</span>
+      <span className="flex flex-col items-end gap-1 sm:contents">
+        <span className="whitespace-nowrap text-[15px] font-semibold text-text-primary tabular-nums">{fmt(row.amount)}</span>
+        <span className="sm:justify-self-end">{status}</span>
+      </span>
     </div>
   );
 }

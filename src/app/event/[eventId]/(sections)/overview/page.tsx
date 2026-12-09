@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useAuth } from "@/hooks/useAuth";
-import { useEventDetails } from "@/components/event/EventContext";
+import { useEventDetails, useMoney } from "@/components/event/EventContext";
 import { OverviewAccess } from "@/components/event/OverviewAccess";
 import { ErrorText, Group, Row, SectionHeader } from "@/components/event/Section";
 import { useItemActions } from "@/components/event/useItemActions";
@@ -10,7 +10,8 @@ import { Segmented } from "@/components/ui/Segmented";
 import { eventApi } from "@/lib/event-api";
 import { blockTitle, plural, t, useLang } from "@/lib/i18n";
 import { sectionHref } from "@/lib/event-sections";
-import { buildOverview, formatAmount, formatDateRange, OverviewData } from "@/lib/overview";
+import { buildOverview, formatDateRange, OverviewData } from "@/lib/overview";
+import { currencyOf } from "@/lib/currency";
 
 type Lang = "ru" | "en";
 
@@ -32,6 +33,7 @@ export default function OverviewPage() {
           eventId={event.id}
           code={event.code}
           hasPassword={event.hasPassword}
+          currency={currencyOf(event.currency)}
           canEdit={user.userId === event.createdBy}
           archived={!!event.archivedAt}
           onChanged={refresh}
@@ -61,9 +63,7 @@ export default function OverviewPage() {
                   ? plural(data.bring.length, lang, ["вещь", "вещи", "вещей"], ["item", "items"])
                   : "—"}
               </Tile>
-              <Tile href={href("money")} label={t("overview.tile.balance", lang)} tone={tone(data.money?.balance)}>
-                {data.money ? formatAmount(data.money.balance) : "—"}
-              </Tile>
+              <BalanceTile href={href("money")} balance={data.money?.balance} lang={lang} />
             </div>
           </>
         )}
@@ -153,15 +153,42 @@ function Tile({
   );
 }
 
-const tone = (amount: number | undefined) =>
-  !amount ? "" : amount < 0 ? "text-negative" : "text-positive";
+// «Должны +1107,38» (зелёным) / «Должен −1107,38» (красным); в ноль — «Баланс 0».
+function BalanceTile({ href, balance, lang }: { href: string; balance?: number; lang: Lang }) {
+  const fmt = useMoney();
+  const owed = balance !== undefined && balance > 0.005;
+  const owe = balance !== undefined && balance < -0.005;
+  const label = owed ? "overview.tile.owedToMe" : owe ? "overview.tile.iOwe" : "overview.tile.balance";
+  return (
+    <Tile href={href} label={t(label, lang)} tone={owed ? "text-positive" : owe ? "text-negative" : ""}>
+      {balance === undefined ? "—" : `${owed ? "+" : ""}${fmt(balance)}`}
+    </Tile>
+  );
+}
 
 const seats = (s: { taken: number; total: number }, lang: Lang) =>
   `${s.taken} ${lang === "ru" ? "из" : "of"} ${plural(s.total, lang, ["места", "мест", "мест"], ["seat", "seats"])}`;
 
 const joined = (...parts: string[]) => parts.filter(Boolean).join(" · ");
 
+// Перевод из плана «кто кому» со статусом, как в «Деньгах»: «ждём» или «✓ переведено».
+// Сумма — серая, у правого края, как в остальных строках; статус — колонкой слева от неё.
+function TransferRow({ label, amount, sent, lang }: { label: string; amount: number; sent: boolean; lang: Lang }) {
+  const fmt = useMoney();
+  return (
+    <Row label={label}>
+      <span className="flex items-center justify-end gap-3 sm:gap-4">
+        <span className={`flex-none w-[6.5rem] whitespace-nowrap text-left text-[13px] font-semibold ${sent ? "text-positive" : "text-notice"}`}>
+          {sent ? `✓ ${t("money.sent", lang)}` : t("money.waitingOne", lang)}
+        </span>
+        <span className="flex-none min-w-[5.5rem] sm:min-w-[7rem] whitespace-nowrap tabular-nums">{fmt(amount)}</span>
+      </span>
+    </Row>
+  );
+}
+
 function MyGroups({ data, lang }: { data: OverviewData; lang: Lang }) {
+  const fmt = useMoney();
   const date = (d: string) => (d ? formatDateRange(d, d, lang) : "");
   const { ride, tent, money } = data;
 
@@ -198,16 +225,6 @@ function MyGroups({ data, lang }: { data: OverviewData; lang: Lang }) {
         </Group>
       )}
 
-      {data.bring.length > 0 && (
-        <Group label={t("overview.bring", lang)}>
-          {data.bring.map((item, i) => (
-            <Row key={i} label={item.name}>
-              {item.quantity}
-            </Row>
-          ))}
-        </Group>
-      )}
-
       {data.buy.length > 0 && (
         <Group label={t("overview.buy", lang)}>
           {data.buy.map((item, i) => (
@@ -216,7 +233,7 @@ function MyGroups({ data, lang }: { data: OverviewData; lang: Lang }) {
               label={joined(item.name, item.quantity)}
               sub={joined(blockTitle(item.blockType, item.blockTitle, lang), item.fuel ? t("overview.fuel", lang) : "")}
             >
-              {item.cost ? formatAmount(item.cost) : ""}
+              {item.cost ? fmt(item.cost) : ""}
             </Row>
           ))}
         </Group>
@@ -226,7 +243,7 @@ function MyGroups({ data, lang }: { data: OverviewData; lang: Lang }) {
         <Group label={t("overview.activities", lang)}>
           {data.activities.map((a, i) => (
             <Row key={i} label={a.name} sub={blockTitle(a.blockType, a.blockTitle, lang)}>
-              {a.costPerPerson ? formatAmount(a.costPerPerson) : ""}
+              {a.costPerPerson ? fmt(a.costPerPerson) : ""}
             </Row>
           ))}
           {data.otherActivities > 0 && (
@@ -240,17 +257,25 @@ function MyGroups({ data, lang }: { data: OverviewData; lang: Lang }) {
       {money && (money.iOwe.length > 0 || money.owedToMe.length > 0 || money.paid > 0 || money.share > 0) && (
         <Group label={t("overview.money", lang)}>
           {money.iOwe.map((d, i) => (
-            <Row key={`to-${i}`} label={t("overview.youTo", lang).replace("{name}", d.to)} tone="text-negative">
-              {formatAmount(d.amount)}
-            </Row>
+            <TransferRow
+              key={`to-${i}`}
+              label={t("overview.youTo", lang).replace("{name}", d.to)}
+              amount={d.amount}
+              sent={d.sent}
+              lang={lang}
+            />
           ))}
           {money.owedToMe.map((d, i) => (
-            <Row key={`from-${i}`} label={t("overview.toYou", lang).replace("{name}", d.from)} tone="text-positive">
-              {formatAmount(d.amount)}
-            </Row>
+            <TransferRow
+              key={`from-${i}`}
+              label={t("overview.toYou", lang).replace("{name}", d.from)}
+              amount={d.amount}
+              sent={d.sent}
+              lang={lang}
+            />
           ))}
-          {money.paid > 0 && <Row label={t("overview.paid", lang)}>{formatAmount(money.paid)}</Row>}
-          {money.share > 0 && <Row label={t("overview.share", lang)}>{formatAmount(money.share)}</Row>}
+          {money.paid > 0 && <Row label={t("overview.paid", lang)}>{fmt(money.paid)}</Row>}
+          {money.share > 0 && <Row label={t("overview.share", lang)}>{fmt(money.share)}</Row>}
         </Group>
       )}
     </>

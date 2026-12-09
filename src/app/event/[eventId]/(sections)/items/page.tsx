@@ -2,14 +2,13 @@
 
 import { useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { EventParticipant, useEventDetails } from "@/components/event/EventContext";
+import { EventParticipant, useEventDetails, useMoney, useCurrency } from "@/components/event/EventContext";
 import { Card, EditRow, EmptyCard, ErrorText, Group, GroupLabel, SectionHeader } from "@/components/event/Section";
 import { PersonField, TextField, ToggleField, FieldRow } from "@/components/event/Fields";
 import { useItemActions } from "@/components/event/useItemActions";
 import { Segmented } from "@/components/ui/Segmented";
 import { Sheet, SheetGroup } from "@/components/ui/Sheet";
 import { t, useLang } from "@/lib/i18n";
-import { formatAmount } from "@/lib/overview";
 import { byCategory, Gear, gearList } from "@/lib/gear";
 import { eventApi } from "@/lib/event-api";
 import { compact, num, numText, payerId, str, toNumber, withPayer } from "@/lib/items";
@@ -17,6 +16,7 @@ import { compact, num, numText, payerId, str, toNumber, withPayer } from "@/lib/
 type Lang = "ru" | "en";
 
 export default function ItemsPage() {
+  const fmt = useMoney();
   const { lang } = useLang();
   const { user } = useAuth();
   const { event } = useEventDetails();
@@ -43,7 +43,7 @@ export default function ItemsPage() {
               <EditRow
                 key={g.id}
                 label={g.name}
-                sub={editSummary(g, lang)}
+                sub={editSummary(g, lang, fmt)}
                 onEdit={() => {
                   actions.setError("");
                   setSheet({ gear: g });
@@ -204,12 +204,12 @@ function GearRow({ gear: g, me, lang, onCount }: { gear: Gear; me: string; lang:
   );
 }
 
-function editSummary(g: Gear, lang: Lang): string {
+function editSummary(g: Gear, lang: Lang, fmt: (n: number) => string): string {
   const parts = [`${t("items.need", lang)} ${str(g.data.quantity) || g.needed}`];
   if (g.buy) {
     const cost = num(g.data.cost);
     parts.push(
-      [t("items.toBuy", lang), cost ? formatAmount(cost) : "", g.buyer ? `${t("items.boughtBy", lang)} ${g.buyer}` : ""]
+      [t("items.toBuy", lang), cost ? fmt(cost) : "", g.buyer ? `${t("items.boughtBy", lang)} ${g.buyer}` : ""]
         .filter(Boolean)
         .join(", ")
     );
@@ -239,6 +239,7 @@ function GearSheet({
   onClose: () => void;
   onSave: (name: string, data: Record<string, unknown>) => void;
 }) {
+  const currency = useCurrency();
   const initial = gear?.data ?? {};
   const [buy, setBuy] = useState(gear ? gear.buy : false);
   const [name, setName] = useState(gear?.name ?? "");
@@ -309,7 +310,7 @@ function GearSheet({
       </SheetGroup>
       {buy && (
         <SheetGroup>
-          <TextField label={t("items.price", lang)} type="number" value={cost} onChange={setCost} placeholder="0" />
+          <TextField label={t("items.price", lang)} type="number" value={cost} onChange={setCost} placeholder="0" suffix={currency} />
           <PersonField
             label={t("items.whoBought", lang)}
             value={buyer}

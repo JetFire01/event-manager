@@ -37,6 +37,8 @@ model Event {
   code        String?  @unique
   // null — ивент открытый (достаточно номера), иначе нужен ещё и пароль.
   passwordHash String?
+  // Валюта: BYN, USD или CHF (src/lib/currency.ts) — только обозначение у сумм.
+  currency     String   @default("BYN")
   // Архив: через 30 дней после окончания — только чтение (переводы можно отмечать).
   archivedAt   DateTime?
   // Организатор вернул из архива — автоматически больше не архивируется.

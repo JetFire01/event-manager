@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { EventParticipant, useEventDetails } from "@/components/event/EventContext";
+import { EventParticipant, useEventDetails, useMoney, useCurrency } from "@/components/event/EventContext";
 import {
   EditRow,
   EmptyCard,
@@ -23,7 +23,7 @@ import { transportSummary, type TransportTemplateData } from "@/lib/template-sum
 import { Segmented } from "@/components/ui/Segmented";
 import { Sheet, SheetGroup } from "@/components/ui/Sheet";
 import { plural, t, useLang } from "@/lib/i18n";
-import { formatAmount, formatDateRange } from "@/lib/overview";
+import { formatDateRange } from "@/lib/overview";
 import { buildTransport, Direction, transportItems, Vehicle, vehicles } from "@/lib/transport";
 import { eventApi, parseJson, saveMyResponse } from "@/lib/event-api";
 import { compact, num, numText, payerId, payerName, str, toNumber, withPayer } from "@/lib/items";
@@ -37,6 +37,7 @@ const backWhen = (v: Vehicle, lang: Lang) =>
   [dateText(str(v.data.backDate), lang), str(v.data.backTime)].filter(Boolean).join(", ");
 
 export default function TransportPage() {
+  const fmt = useMoney();
   const { lang } = useLang();
   const { event } = useEventDetails();
   const { user } = useAuth();
@@ -77,7 +78,7 @@ export default function TransportPage() {
         <EditRow
           key={v.id}
           label={v.name}
-          sub={editSummary(v, lang, event.participants)}
+          sub={editSummary(v, lang, event.participants, fmt)}
           onEdit={() => {
             actions.setError("");
             setSheet({ vehicle: v });
@@ -127,16 +128,15 @@ export default function TransportPage() {
   const myAnswer = block && myParticipant?.surveyResponses.find((r) => r.blockId === block.id);
   const myResponse = parseJson(myAnswer?.response);
   const iGoMyself = myResponse.mode === "self";
-  // В эту сторону я уже в каком-то транспорте (пассажиром или за рулём).
-  const seated = vehicles(event).some(
-    (v) => v.direction === direction && (v.driverId === me || v.passengers.some((p) => p.id === me))
-  );
+  // В эту сторону я уже записан в какой-то транспорт: в другой — только после «Не поеду» в нём.
+  const myRide = vehicles(event).find((v) => v.direction === direction && v.passengers.some((p) => p.id === me));
+  const seated = !!myRide;
   const canGoMyself = !!myParticipant && myParticipant.attending !== "no" && (!seated || iGoMyself);
   const pill = "flex-none px-3.5 py-1 rounded-full text-[13px] font-semibold disabled:opacity-40";
 
-  // «Поеду» / «Не поеду»: запись на эту сторону транспорта.
+  // «Поеду» / «Не поеду»: запись на эту сторону транспорта. Водитель записывается сам, как все.
   function seatButton(v: Vehicle) {
-    if (!event || v.driverId === me) return null;
+    if (!event) return null;
     const mine = v.passengers.find((p) => p.id === me);
     if (mine) {
       return (
@@ -153,7 +153,7 @@ export default function TransportPage() {
     return (
       <button
         type="button"
-        disabled={full}
+        disabled={full || seated}
         onClick={() => actions.run(() => eventApi.claim(event.id, v.id, v.claimType))}
         className={`${pill} bg-accent-soft text-accent`}
       >
@@ -202,6 +202,11 @@ export default function TransportPage() {
         />
       </div>
       {actions.error && <ErrorText>{actions.error}</ErrorText>}
+      {myRide && (
+        <p className="text-[13px] text-text-secondary">
+          {t(direction === "back" ? "transport.seatedBack" : "transport.seatedThere", lang).replace("{name}", myRide.name)}
+        </p>
+      )}
 
       {missing > 0 && (
         <NoticeBar title={`${t("transport.noSeat", lang)} · ${missing}`}>
@@ -284,7 +289,7 @@ function ActionRow({ label, sub, children }: { label: string; sub?: string; chil
   );
 }
 
-function editSummary(v: Vehicle, lang: Lang, participants: EventParticipant[]): string {
+function editSummary(v: Vehicle, lang: Lang, participants: EventParticipant[], fmt: (n: number) => string): string {
   const parts: string[] = [];
   if (v.roundTrip) parts.push(t("transport.both", lang).toLowerCase());
   else if (v.direction === "back") parts.push(t("transport.back", lang).toLowerCase());
@@ -294,9 +299,9 @@ function editSummary(v: Vehicle, lang: Lang, participants: EventParticipant[]): 
   if (v.isCar) {
     const fuel = num(v.data.fuelCost);
     const payer = payerName(participants, v.data.fuelBuyerUserId, v.data.fuelBuyerName);
-    if (fuel) parts.push(`${t("transport.fuel", lang).toLowerCase()} ${formatAmount(fuel)}${payer ? `, ${t("transport.paidBy", lang)} ${payer}` : ""}`);
+    if (fuel) parts.push(`${t("transport.fuel", lang).toLowerCase()} ${fmt(fuel)}${payer ? `, ${t("transport.paidBy", lang)} ${payer}` : ""}`);
   } else if (num(v.data.cost)) {
-    parts.push(formatAmount(num(v.data.cost)));
+    parts.push(fmt(num(v.data.cost)));
   }
   return parts.filter(Boolean).join(" · ");
 }
@@ -320,6 +325,7 @@ function VehicleSheet({
   onClose: () => void;
   onSave: (name: string, data: Record<string, unknown>) => void;
 }) {
+  const currency = useCurrency();
   const initial = vehicle?.data ?? preset?.data ?? {};
   const [isCar, setIsCar] = useState(vehicle ? vehicle.isCar : initial.transportType !== "other");
   const [direction, setDirection] = useState<Direction | "both">(
@@ -427,7 +433,7 @@ function VehicleSheet({
       )}
       {isCar && (
         <SheetGroup label={t(direction === "both" ? "transport.fuelHintBoth" : "transport.fuelHint", lang)}>
-          <TextField label={t("transport.fuelSum", lang)} type="number" value={fuel} onChange={setFuel} placeholder="0" />
+          <TextField label={t("transport.fuelSum", lang)} type="number" value={fuel} onChange={setFuel} placeholder="0" suffix={currency} />
           <PersonField
             label={t("transport.whoPaid", lang)}
             value={payer}

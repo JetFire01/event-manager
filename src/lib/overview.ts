@@ -2,7 +2,7 @@
 // Только чтение: деньги считает settle (calculateFinances + отмеченные переводы),
 // здесь их лишь раскладываем по строкам.
 import { settle, type TransferRecord } from "./settlement.ts";
-import { passengerSeats, seatLegs, tentSpots } from "./seats.ts";
+import { carSeats, seatLegs, tentSpots } from "./seats.ts";
 
 interface Claim {
   claimType: string;
@@ -59,8 +59,8 @@ function isMe(userId: unknown, name: unknown, me: { id: string; nickname: string
 
 export interface OverviewRide {
   name: string;
-  driving: boolean; // сам за рулём этой машины
-  companions: string[]; // остальные в машине: водитель и пассажиры
+  driving: boolean; // записан в машину, за бензин которой платит
+  companions: string[]; // остальные записавшиеся в этот транспорт
   seats: { taken: number; total: number } | null; // только у машин
   departureDate: string;
 }
@@ -101,8 +101,9 @@ export interface OverviewData {
     balance: number;
     paid: number;
     share: number;
-    iOwe: { to: string; amount: number }[];
-    owedToMe: { from: string; amount: number }[];
+    // Мои переводы по плану «кто кому»: сначала те, что ещё ждём, потом отмеченные (sent).
+    iOwe: { to: string; amount: number; sent: boolean }[];
+    owedToMe: { from: string; amount: number; sent: boolean }[];
   } | null; // null — не едет, в расчёте не участвует
 }
 
@@ -121,8 +122,6 @@ export function buildOverview(event: OverviewEvent, userId: string): OverviewDat
       .flatMap((b) => b.items.map((item) => ({ block: b, item, data: parse(item.data) })));
   const claimers = (item: Item, claimType: string) =>
     item.claims.filter((c) => c.claimType === claimType).map((c) => c.user);
-  const nicknameById = (id: unknown) =>
-    event.participants.find((p) => p.user.id === id)?.user.nickname;
 
   // Даты: свои из опросника, иначе даты тусовки из раздела «Даты», иначе из самой тусовки.
   const datePlace = event.blocks.find((b) => b.type === "date_place");
@@ -132,28 +131,21 @@ export function buildOverview(event: OverviewEvent, userId: string): OverviewDat
   const end = day(mine.endDate) || day(config.endDate) || day(event.endDate) || start;
   const dates = start ? { start, end: end < start ? start : end } : null;
 
-  // Дорога: место в машине или своя машина (водитель — тот, кто платит за бензин).
+  // Дорога: транспорт, куда я записан (водитель — тот, кто платит за бензин, тоже записывается сам).
   let ride: OverviewRide | null = null;
   for (const { item, data } of itemsOf("transport")) {
     const isCar = data.transportType === "car";
     const driving = isCar && isMe(data.fuelBuyerUserId, data.fuelBuyerName, me);
-    // У «туда и обратно» своя запись на каждую сторону: берём ту, где есть я (водителю — «туда»).
-    const legs = seatLegs(data);
-    const leg = legs.find((l) => claimers(item, l.claimType).some((u) => u.id === me.id)) ?? (driving ? legs[0] : null);
+    // У «туда и обратно» своя запись на каждую сторону: берём ту, где есть я.
+    const leg = seatLegs(data).find((l) => claimers(item, l.claimType).some((u) => u.id === me.id));
     if (!leg) continue;
     const passengers = claimers(item, leg.claimType);
-    const driverName = isCar
-      ? nicknameById(data.fuelBuyerUserId) || str(data.fuelBuyerName)
-      : "";
-    const companions = [
-      ...(driverName && !driving ? [driverName] : []),
-      ...passengers.filter((u) => u.id !== me.id).map((u) => u.nickname),
-    ];
+    const companions = passengers.filter((u) => u.id !== me.id).map((u) => u.nickname);
     ride = {
       name: item.name,
       driving,
       companions,
-      seats: isCar ? { taken: passengers.length, total: passengerSeats(data) } : null,
+      seats: isCar ? { taken: passengers.length, total: carSeats(data) } : null,
       departureDate: day(leg.date),
     };
     break;
@@ -211,14 +203,17 @@ export function buildOverview(event: OverviewEvent, userId: string): OverviewDat
   const myMoney = plan.people.find((p) => p.userId === me.id);
   if (myMoney) {
     const name = (id: string) => plan.people.find((p) => p.userId === id)?.nickname ?? "";
+    const rows = [...plan.pending, ...plan.done];
     money = {
       balance: myMoney.remaining,
       paid: myMoney.paid,
       share: myMoney.share,
-      iOwe: plan.pending.filter((r) => r.fromUserId === me.id).map((r) => ({ to: name(r.toUserId), amount: r.amount })),
-      owedToMe: plan.pending
+      iOwe: rows
+        .filter((r) => r.fromUserId === me.id)
+        .map((r) => ({ to: name(r.toUserId), amount: r.amount, sent: !!r.transferId })),
+      owedToMe: rows
         .filter((r) => r.toUserId === me.id)
-        .map((r) => ({ from: name(r.fromUserId), amount: r.amount })),
+        .map((r) => ({ from: name(r.fromUserId), amount: r.amount, sent: !!r.transferId })),
     };
   }
 

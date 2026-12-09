@@ -6,7 +6,8 @@ import { useLang, t } from "@/lib/i18n";
 import { useAuth } from "@/hooks/useAuth";
 import { EventDetails } from "./EventContext";
 
-// Название и описание над разделами. Тип тусовки (шаблон) выбирается один раз — при создании,
+// Название и описание над разделами: описание — справа от названия, длинное переносится под
+// него. Так полоса разделов стоит выше. Тип тусовки (шаблон) выбирается один раз — при создании,
 // поэтому здесь его нет.
 export function EventHeader({ event, onChanged }: { event: EventDetails; onChanged: () => void }) {
   const { lang } = useLang();
@@ -30,9 +31,26 @@ export function EventHeader({ event, onChanged }: { event: EventDetails; onChang
     setEditingDesc(true);
   }
 
+  // Описание (или «Добавить описание») в строке названия; при правке поле — под ним.
+  const inline = editingDesc ? null : event.description ? (
+    <p
+      className="min-w-0 text-base text-text-secondary cursor-pointer hover:text-text-primary transition-colors whitespace-pre-line break-words"
+      onClick={startEditingDesc}
+    >
+      {event.description}
+    </p>
+  ) : archived ? null : (
+    <button className="text-sm text-accent hover:underline" onClick={startEditingDesc}>
+      {t("event.addDescription", lang)}
+    </button>
+  );
+
   return (
     <div>
-      <h1 className="text-2xl leading-8 font-bold text-text-primary break-words">{event.title}</h1>
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+        <h1 className="min-w-0 text-2xl leading-8 font-bold text-text-primary break-words">{event.title}</h1>
+        {inline}
+      </div>
       {archived && (
         <div className="mt-3 px-4 py-3 rounded-[var(--radius-apple)] bg-surface-card text-[15px] text-text-secondary">
           {t("event.archived", lang)}
@@ -47,7 +65,7 @@ export function EventHeader({ event, onChanged }: { event: EventDetails; onChang
           )}
         </div>
       )}
-      {editingDesc ? (
+      {editingDesc && (
         <div className="mt-2 space-y-2">
           <textarea
             value={descText}
@@ -72,17 +90,6 @@ export function EventHeader({ event, onChanged }: { event: EventDetails; onChang
             </Button>
           </div>
         </div>
-      ) : event.description ? (
-        <p
-          className="mt-1 text-base text-text-secondary cursor-pointer hover:text-text-primary transition-colors whitespace-pre-line break-words"
-          onClick={startEditingDesc}
-        >
-          {event.description}
-        </p>
-      ) : archived ? null : (
-        <button className="mt-1 text-sm text-accent hover:underline" onClick={startEditingDesc}>
-          {t("event.addDescription", lang)}
-        </button>
       )}
     </div>
   );
