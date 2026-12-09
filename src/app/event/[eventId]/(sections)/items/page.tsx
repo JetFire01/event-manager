@@ -6,12 +6,13 @@ import { EventParticipant, useEventDetails, useMoney, useCurrency } from "@/comp
 import { Card, EditRow, EmptyCard, ErrorText, Group, GroupLabel, SectionHeader } from "@/components/event/Section";
 import { PersonField, TextField, ToggleField, FieldRow } from "@/components/event/Fields";
 import { useItemActions } from "@/components/event/useItemActions";
+import { BuyStatus } from "@/components/event/BuyStatus";
 import { Segmented } from "@/components/ui/Segmented";
 import { Sheet, SheetGroup } from "@/components/ui/Sheet";
 import { t, useLang } from "@/lib/i18n";
 import { byCategory, Gear, gearList } from "@/lib/gear";
 import { eventApi } from "@/lib/event-api";
-import { compact, num, numText, payerId, str, toNumber, withPayer } from "@/lib/items";
+import { compact, isBought, num, numText, payerId, str, toNumber, withPayer } from "@/lib/items";
 
 type Lang = "ru" | "en";
 
@@ -82,6 +83,11 @@ export default function ItemsPage() {
       ? all.filter((g) => g.bringers.some((b) => b.userId === me) || g.buyerId === me || (g.forEveryone && !g.buy))
       : all;
 
+  // «Куплю» / «Купил» у вещи «купить».
+  async function patchGear(g: Gear, changes: Record<string, unknown>) {
+    await actions.run(() => eventApi.updateItem(event!.id, g.blockId, g.id, g.name, { ...g.data, ...changes }));
+  }
+
   async function setCount(g: Gear, count: number) {
     const mine = g.bringers.find((b) => b.userId === me);
     await actions.run(() =>
@@ -121,7 +127,15 @@ export default function ItemsPage() {
               <span />
             </div>
             {group.items.map((g) => (
-              <GearRow key={g.id} gear={g} me={me} lang={lang} onCount={(n) => setCount(g, n)} />
+              <GearRow
+                key={g.id}
+                gear={g}
+                me={me}
+                lang={lang}
+                onCount={(n) => setCount(g, n)}
+                onTake={() => patchGear(g, { buyerUserId: me, buyerName: user.nickname })}
+                onBought={() => patchGear(g, { bought: true })}
+              />
             ))}
           </Card>
         </div>
@@ -137,16 +151,32 @@ function whoText(g: Gear, lang: Lang): string {
   if (g.forEveryone && !g.buy) return t("items.eachOwn", lang);
   const counts = g.needed > 1 && (g.have < g.needed || g.bringers.some((b) => b.count > 1));
   const names = g.bringers.map((b) => (counts ? `${b.nickname} — ${b.count}` : b.nickname));
-  if (g.buy && g.buyer) names.push(`${t("items.boughtBy", lang)} ${g.buyer}`);
+  if (g.buy && g.buyer) names.push(`${t(g.bought ? "items.boughtBy" : "items.buyingBy", lang)} ${g.buyer}`);
   return names.join(", ") || g.notes || "—";
 }
 
-function GearRow({ gear: g, me, lang, onCount }: { gear: Gear; me: string; lang: Lang; onCount: (n: number) => void }) {
+function GearRow({
+  gear: g,
+  me,
+  lang,
+  onCount,
+  onTake,
+  onBought,
+}: {
+  gear: Gear;
+  me: string;
+  lang: Lang;
+  onCount: (n: number) => void;
+  onTake: () => void;
+  onBought: () => void;
+}) {
   const mine = g.bringers.find((b) => b.userId === me);
   const done = g.have >= g.needed;
   const each = g.forEveryone && !g.buy;
   let action;
   if (each) action = null;
+  // Вещь «купить»: как покупки в «Еде и покупках» — «Куплю», «Купил», «✓ куплено».
+  else if (g.buy && !mine) action = <BuyStatus row={g} me={me} lang={lang} onTake={onTake} onBought={onBought} />;
   else if (mine)
     action = (
       <span className="inline-flex items-center rounded-full bg-accent-soft text-accent text-[13px] font-semibold">
@@ -209,7 +239,11 @@ function editSummary(g: Gear, lang: Lang, fmt: (n: number) => string): string {
   if (g.buy) {
     const cost = num(g.data.cost);
     parts.push(
-      [t("items.toBuy", lang), cost ? fmt(cost) : "", g.buyer ? `${t("items.boughtBy", lang)} ${g.buyer}` : ""]
+      [
+        t("items.toBuy", lang),
+        cost ? fmt(cost) : "",
+        g.buyer ? `${t(g.bought ? "items.boughtBy" : "items.buyingBy", lang)} ${g.buyer}` : "",
+      ]
         .filter(Boolean)
         .join(", ")
     );
@@ -248,8 +282,10 @@ function GearSheet({
   const [forEveryone, setForEveryone] = useState(initial.forEveryone === true);
   const [cost, setCost] = useState(numText(initial.cost));
   const [buyer, setBuyer] = useState(payerId(participants, initial.buyerUserId, initial.buyerName));
+  const [bought, setBought] = useState(isBought(initial));
   const [notes, setNotes] = useState(str(initial.notes));
   const [localError, setLocalError] = useState("");
+  const wasBuy = !!gear?.buy;
 
   function save() {
     if (!name.trim()) {
@@ -265,8 +301,17 @@ function GearSheet({
       notes: notes.trim(),
     };
     delete data.cost;
+    delete data.bought;
     if (buy) {
-      data = withPayer({ ...data, cost: toNumber(cost) }, participants, buyer, "buyerUserId", "buyerName", initial);
+      // У новой вещи «купить» отметки нет: вписанная цена — «куплено» (isBought).
+      data = withPayer(
+        { ...data, cost: toNumber(cost), bought: wasBuy ? bought : undefined },
+        participants,
+        buyer,
+        "buyerUserId",
+        "buyerName",
+        initial
+      );
     } else {
       delete data.buyerUserId;
       delete data.buyerName;
@@ -312,12 +357,13 @@ function GearSheet({
         <SheetGroup>
           <TextField label={t("items.price", lang)} type="number" value={cost} onChange={setCost} placeholder="0" suffix={currency} />
           <PersonField
-            label={t("items.whoBought", lang)}
+            label={t("food.whoBuys", lang)}
             value={buyer}
             onChange={setBuyer}
             participants={participants}
             emptyLabel={t("section.nobody", lang).toLowerCase()}
           />
+          {wasBuy && <ToggleField label={t("food.alreadyBought", lang)} checked={bought} onChange={setBought} />}
         </SheetGroup>
       )}
       <SheetGroup>

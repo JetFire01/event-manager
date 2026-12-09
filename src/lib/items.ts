@@ -52,3 +52,11 @@ export function withPayer(
 export function compact(data: ItemData): ItemData {
   return Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined && v !== ""));
 }
+
+// «Куплено» у покупки, напитка или вещи «купить»: отметка `bought`. Снятая отметка — `false`,
+// цена при этом остаётся. Без отметки (старые позиции, новая позиция с ценой) вписанная цена
+// значит «куплено».
+export function isBought(data: ItemData): boolean {
+  if (typeof data.bought === "boolean") return data.bought;
+  return num(data.cost) > 0;
+}

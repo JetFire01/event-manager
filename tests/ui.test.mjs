@@ -794,6 +794,95 @@ describe("еда и покупки", () => {
     });
   });
 
+  test("напиток, как покупка: «Куплю» → «Купил» → «✓ куплено», в окне — «Уже куплено»", async () => {
+    // Без второго участника: лимит присоединений Ани к поздним тестам почти выбран.
+    const created = await createEvent(owner, { title: "Куплю пиво" });
+    await visited(created, owner);
+    const event = { ...created, page: `/event/${created.id}` };
+    const alcohol = (await blockOf(event, "alcohol")).id;
+    const beer = await addItem(owner, event, alcohol, "Пиво", { quantity: 10, unit: "liter" });
+    const data = async () => JSON.parse((await blockOf(event, "alcohol")).items.find((i) => i.id === beer).data);
+    await withScreen({ client: owner }, async (s) => {
+      await s.open(`${event.page}/food`);
+      await s.waitForText("Алкоголь · куплено 0 из 1", "Пиво");
+      await s.press("Куплю");
+      await s.waitForText("кто покупает: Owner");
+      assert.equal((await data()).buyerUserId, ownerId);
+      await s.press("Купил");
+      await s.waitForText("✓ куплено", "Алкоголь · куплено 1 из 1");
+      assert.equal((await data()).bought, true);
+      // «Уже куплено» в окне напитка снимает отметку. «Изменить» — общий на всю страницу.
+      await s.press("Изменить");
+      await s.click(s.label("Пиво"));
+      await s.waitForText("Уже куплено");
+      await s.click('[aria-label="Уже куплено"]');
+      await s.press("Сохранить");
+      await waitFor("отметка снята", async () => (await data()).bought === false);
+      await s.press("Готово");
+      await s.waitForText("Алкоголь · куплено 0 из 1");
+      await s.press("Купил");
+      await s.waitForText("Алкоголь · куплено 1 из 1");
+    });
+  });
+
+  test("вещь «купить»: «Куплю» в опроснике и «Вещах», в «Моих вещах» — «куплено» с окошком цены", async () => {
+    const created = await createEvent(owner, { title: "Купить вещи" });
+    await visited(created, owner);
+    const event = { ...created, page: `/event/${created.id}` };
+    const gear = (await blockOf(event, "equipment")).id;
+    const bags = await addItem(owner, event, gear, "Пакеты", { itemMode: "buy", quantity: "2" });
+    const gas = await addItem(owner, event, gear, "Газ", { itemMode: "buy" });
+    const wine = await addItem(owner, event, (await blockOf(event, "alcohol")).id, "Вино");
+    const dataOf = async (type, id) => JSON.parse((await blockOf(event, type)).items.find((i) => i.id === id).data);
+    const hint = "Сколько заплатили? Цена попадёт в «Деньги»";
+    await withScreen({ client: owner }, async (s) => {
+      // Опросник: «Куплю» у вещи «купить» и у напитка — сохраняется сразу.
+      await s.open(`${event.page}/survey`);
+      await s.waitForText("Пакеты", "Кто что покупает", "Вино");
+      // Сверху вниз: иначе кнопка выше может оказаться под закреплённой шапкой.
+      await s.press("Куплю", "Пакеты");
+      await waitFor("пакеты взяты", async () => (await dataOf("equipment", bags)).buyerUserId === ownerId);
+      await s.press("Куплю", "Вино");
+      await waitFor("вино взято", async () => (await dataOf("alcohol", wine)).buyerUserId === ownerId);
+
+      // «Вещи»: «Куплю» → «Купил».
+      await s.open(`${event.page}/items`);
+      await s.waitForText("покупает Owner");
+      await s.press("Куплю", "Газ");
+      await waitFor("газ взят", async () => (await dataOf("equipment", gas)).buyerUserId === ownerId);
+      // Пока строка «Газ» не обновилась, ближайшая «Купил» — у «Пакетов».
+      await waitFor("«Купил» у обеих вещей", () =>
+        s.page.$$eval("button", (list) => list.filter((b) => b.textContent.trim() === "Купил").length === 2)
+      );
+      await s.press("Купил", "Газ");
+      await waitFor("газ куплен", async () => (await dataOf("equipment", gas)).bought === true);
+
+      // «Мои вещи»: «Купить» считается в «Куплено».
+      await s.open(`${event.page}/packing`);
+      await s.waitForText("Купить", "Алкоголь", "Куплено 1 из 3");
+      assert.equal(await s.sees("Упаковано"), false);
+      // Без цены отметка сначала спрашивает цену; «Отмена» ничего не меняет.
+      await s.click('[aria-label="Пакеты"]');
+      await s.waitForText(hint);
+      await s.press("Отмена");
+      await s.waitForNoText(hint);
+      assert.equal((await dataOf("equipment", bags)).bought, undefined);
+      await s.click('[aria-label="Пакеты"]');
+      await s.fill('input[aria-label="Цена"]', "6");
+      await s.press("Готово");
+      await s.waitForText("Куплено 2 из 3");
+      const bagData = await dataOf("equipment", bags);
+      assert.deepEqual([bagData.bought, bagData.cost, bagData.quantity], [true, 6, "2"]);
+      // Снять отметку можно всегда.
+      await s.click('[aria-label="Газ"]');
+      await s.waitForText("Куплено 1 из 3");
+      assert.equal((await dataOf("equipment", gas)).bought, false);
+
+      await s.open(`${event.page}/items`);
+      await s.waitForText("купил Owner", "покупает Owner", "✓ куплено");
+    });
+  });
+
   test("строки перетаскиваются за ☰ и стрелками, порядок общий", async () => {
     const event = await annaTrip("Порядок покупок");
     const food = (await blockOf(event, "food")).id;

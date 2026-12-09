@@ -73,7 +73,8 @@ export function chatSummaryText(event: SummaryEvent, pending: PlanRow[], appUrl?
 
   const gear = gearList(event);
   const missing = gear
-    .filter((g) => !g.forEveryone && g.have < g.needed)
+    // Вещь «купить», за которую кто-то взялся, разобрана, даже если ещё не куплена.
+    .filter((g) => !g.forEveryone && g.have < g.needed && !(g.buy && g.buyer))
     .map((g) => {
       const state = g.have > 0 ? `${g.have} из ${g.needed}` : g.buy ? "никто не покупает" : "никто не берёт";
       return `• ${g.name} — ${state}`;

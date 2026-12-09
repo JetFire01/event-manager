@@ -4,6 +4,7 @@ import { drinks } from "./alcohol.ts";
 import { getAvailableMeals, type Meal } from "./blocks.ts";
 import { addDays, eventDates, type PresenceEvent } from "./presence.ts";
 import { formatAlcoholQuantity, formatPurchaseQuantity } from "./quantity.ts";
+import { isBought } from "./items.ts";
 
 type Lang = "ru" | "en";
 
@@ -121,8 +122,7 @@ export function purchases(event: FoodEvent & People, lang: Lang = "ru"): Purchas
           cost,
           buyerId,
           buyer: names.get(buyerId) || str(data.buyerName),
-          // Цена вписана — значит, уже куплено.
-          bought: data.bought === true || cost > 0,
+          bought: isBought(data),
           data,
         };
       })
@@ -138,6 +138,7 @@ export interface Drink {
   cost: number;
   buyerId: string;
   buyer: string;
+  bought: boolean; // как у покупок: isBought
   drinks: boolean | null; // мой ответ: пью, не пью, не отвечал
   data: Record<string, unknown>;
 }
@@ -160,15 +161,17 @@ export function drinkList(
       return b.items.map((item) => {
         const data = parse(item.data);
         const buyerId = str(data.buyerUserId);
+        const cost = typeof data.cost === "number" && Number.isFinite(data.cost) ? data.cost : 0;
         return {
           id: item.id,
           blockId: b.id,
           name: item.name,
           quantity: formatAlcoholQuantity(data, lang),
           source: str(data.source),
-          cost: typeof data.cost === "number" && Number.isFinite(data.cost) ? data.cost : 0,
+          cost,
           buyerId,
           buyer: names.get(buyerId) || str(data.buyerName),
+          bought: isBought(data),
           drinks: drinks(answer, item.name),
           data,
         };

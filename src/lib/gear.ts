@@ -1,5 +1,6 @@
 // Раздел «Вещи»: сколько нужно, сколько уже везут, кто. Только чтение.
 // Кто сколько везёт — в Claim.data.count заявки «bring» (по умолчанию 1).
+import { isBought } from "./items.ts";
 
 interface Claim {
   id: string;
@@ -28,8 +29,9 @@ export interface Gear {
   needed: number;
   have: number;
   bringers: { claimId: string; userId: string; nickname: string; count: number }[];
-  buyer: string; // ник купившего
+  buyer: string; // ник покупающего
   buyerId: string;
+  bought: boolean; // вещь «купить» уже куплена (isBought)
   notes: string;
   data: Record<string, unknown>;
 }
@@ -70,9 +72,10 @@ export function gearList(event: GearEvent): Gear[] {
         const buy = data.itemMode === "buy";
         const buyerId = str(data.buyerUserId);
         const buyer = names.get(buyerId) || str(data.buyerName);
+        const bought = buy && isBought(data);
         let have = bringers.reduce((s, b) => s + b.count, 0);
         // Купленное считается привезённым целиком.
-        if (buy && buyer) have = Math.max(have, needed);
+        if (bought) have = Math.max(have, needed);
         return {
           id: item.id,
           blockId: b.id,
@@ -85,6 +88,7 @@ export function gearList(event: GearEvent): Gear[] {
           bringers,
           buyer,
           buyerId,
+          bought,
           notes: str(data.notes),
           data,
         };

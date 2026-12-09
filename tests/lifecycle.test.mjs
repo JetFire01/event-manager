@@ -254,7 +254,7 @@ describe("напоминания перед тусовкой", () => {
     assert.equal(about("Сплав по реке", people.boris.id).length, 0, "Борис не едет");
   });
 
-  test("накануне — что не упаковано; бота удалили из чата — чат отключается", async () => {
+  test("накануне — что не упаковано и не куплено; бота удалили из чата — чат отключается", async () => {
     const event = await trip("Поход на Ладогу", "", "", anna, boris);
     const annaId = await idOf(anna);
     const { blocks } = await getEvent(owner, event);
@@ -268,6 +268,9 @@ describe("напоминания перед тусовкой", () => {
     assert.ok((await anna.post(`${event.url}/claims`, { blockItemId: tent, claimType: "packed" })).status < 300);
     const food = blocks.find((b) => b.type === "food").id;
     await addItem(owner, event, food, "Хлеб", { buyerUserId: annaId });
+    await addItem(owner, event, food, "Соль", { buyerUserId: annaId, bought: true });
+    const alcohol = blocks.find((b) => b.type === "alcohol").id;
+    await addItem(owner, event, alcohol, "Вино", { buyerUserId: annaId });
     await linkChat(event, -700);
     app.telegram.kickedFrom.add("-700");
     await setDates(event, addDays(today, 1), addDays(today, 2));
@@ -276,8 +279,8 @@ describe("напоминания перед тусовкой", () => {
       about("Поход на Ладогу", people.anna.id).find((m) => m.text.startsWith("Завтра"))
     );
     assert.match(pack.text, /Не забудь взять:\n• Котелок\n/);
-    assert.match(pack.text, /Ещё купить:\n• Хлеб\n/);
-    assert.doesNotMatch(pack.text, /Палатка/);
+    assert.match(pack.text, /Ещё купить:\n• Хлеб\n• Вино\n/);
+    assert.doesNotMatch(pack.text, /Палатка|Соль/);
     assert.ok(pack.text.endsWith(`${app.base}/event/${event.id}/packing`), pack.text);
     await waitFor("чат отключён", async () => !(await chatLinked(event)));
 

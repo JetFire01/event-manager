@@ -15,9 +15,13 @@ import {
 } from "@/lib/blocks";
 import { MealCell, groupMenuItems } from "@/components/MenuBlock";
 import { carSeats, seatLegs, tentSpots } from "@/lib/seats";
-import { useLang, t, blockTitle } from "@/lib/i18n";
+import { useLang, t, blockTitle, serverError } from "@/lib/i18n";
 import { useSurveyState } from "@/components/event/SurveyState";
 import { currencyOf, DEFAULT_CURRENCY, formatMoney, type Currency } from "@/lib/currency";
+import { BuyStatus } from "@/components/event/BuyStatus";
+import { eventApi } from "@/lib/event-api";
+import { isBought, payerId } from "@/lib/items";
+import { formatAlcoholQuantity } from "@/lib/quantity";
 
 interface BlockData {
   id: string;
@@ -53,6 +57,49 @@ interface EventInfo {
   createdBy: string | null;
   blocks: BlockData[];
   participants: (ParticipantData & { user: { id: string; nickname: string } })[];
+}
+
+type SurveyItem = BlockData["items"][number];
+type Participants = EventInfo["participants"];
+
+// «Куплю» / «Купил» в опроснике сохраняются в позиции сразу, как «Беру».
+const SurveyBuy = createContext<(blockId: string, item: SurveyItem, changes: Record<string, unknown>) => void>(
+  () => {}
+);
+
+function parseData(json: string): Record<string, unknown> {
+  try {
+    const value = JSON.parse(json);
+    return value && typeof value === "object" ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+// Статус покупки у вещи «купить», продукта или напитка; если покупает другой — его имя.
+function SurveyBuyStatus({ blockId, item, participants }: { blockId: string; item: SurveyItem; participants: Participants }) {
+  const { lang } = useLang();
+  const { user } = useAuth();
+  const onBuy = useContext(SurveyBuy);
+  if (!user) return null;
+  const data = parseData(item.data);
+  const row = {
+    bought: isBought(data),
+    buyer: buyerLabel(participants, data.buyerUserId, data.buyerName),
+    buyerId: payerId(participants, data.buyerUserId, data.buyerName),
+  };
+  return (
+    <span className="flex-none flex items-center gap-2">
+      {row.buyer && row.buyerId !== user.userId && <span className="text-xs text-text-secondary">{row.buyer}</span>}
+      <BuyStatus
+        row={row}
+        me={user.userId}
+        lang={lang}
+        onTake={() => onBuy(blockId, item, { buyerUserId: user.userId, buyerName: user.nickname })}
+        onBought={() => onBuy(blockId, item, { bought: true })}
+      />
+    </span>
+  );
 }
 
 // Валюта тусовки для цен в опроснике (страница живёт вне EventProvider).
@@ -285,6 +332,12 @@ export default function SurveyPage() {
     fetchData();
   }
 
+  async function buyItem(blockId: string, item: SurveyItem, changes: Record<string, unknown>) {
+    const res = await eventApi.updateItem(eventId, blockId, item.id, item.name, { ...parseData(item.data), ...changes });
+    if (!res.ok) setConflictNotice(serverError(res.error ?? "", lang) || t("section.error", lang));
+    fetchData();
+  }
+
   async function removeClaim(claimId: string) {
     await fetch(`/api/events/${eventId}/claims?claimId=${claimId}`, {
       method: "DELETE",
@@ -341,6 +394,7 @@ export default function SurveyPage() {
 
   return (
     <SurveyCurrency.Provider value={currency}>
+    <SurveyBuy.Provider value={buyItem}>
     <div className="space-y-6">
       <h1 className="text-2xl font-bold">{t("survey.title", lang)}</h1>
 
@@ -455,6 +509,7 @@ export default function SurveyPage() {
         </Button>
       </div>
     </div>
+    </SurveyBuy.Provider>
     </SurveyCurrency.Provider>
   );
 }
@@ -512,6 +567,7 @@ function BlockSurvey({
     return (
       <AlcoholBlockSurvey
         block={block}
+        participants={participants}
         response={response}
         onUpdate={onUpdate}
         onAddItem={onAddItem}
@@ -783,6 +839,9 @@ function BlockSurvey({
                     </div>
                   )}
                 </div>
+                {data.itemMode === "buy" && (
+                  <SurveyBuyStatus blockId={block.id} item={item} participants={participants} />
+                )}
                 {data.itemMode !== "buy" && (
                   myClaim ? (
                     <Button size="sm" variant="destructive" onClick={() => onRemoveClaim(myClaim.id)}>
@@ -939,12 +998,14 @@ function BlockSurvey({
 
 function AlcoholBlockSurvey({
   block,
+  participants,
   response,
   onUpdate,
   onAddItem,
   alcoholOptions,
 }: {
   block: BlockData;
+  participants: Participants;
   response: Record<string, unknown>;
   onUpdate: (key: string, value: unknown) => void;
   onAddItem: (blockId: string, name: string, data?: Record<string, unknown>) => Promise<void>;
@@ -1115,6 +1176,24 @@ function AlcoholBlockSurvey({
           })}
         </div>
       )}
+
+      {block.items.length > 0 && (
+        <div className="mt-4">
+          <p className="text-sm text-text-secondary mb-1">{t("survey.whoBuys", lang)}</p>
+          {block.items.map((item) => {
+            const quantity = formatAlcoholQuantity(parseData(item.data), lang);
+            return (
+              <div key={item.id} className="flex items-center justify-between gap-3 py-2 border-b border-border-light last:border-0">
+                <span className="text-sm min-w-0">
+                  <span className="font-medium">{item.name}</span>
+                  {quantity && <span className="text-text-secondary ml-2">— {quantity}</span>}
+                </span>
+                <SurveyBuyStatus blockId={block.id} item={item} participants={participants} />
+              </div>
+            );
+          })}
+        </div>
+      )}
     </Card>
   );
 }
@@ -1151,8 +1230,9 @@ function FoodBlockSurvey({
                 return (
                   <div
                     key={item.id}
-                    className="text-sm py-1 border-b border-border-light last:border-0"
+                    className="text-sm py-1 border-b border-border-light last:border-0 flex items-center justify-between gap-3"
                   >
+                    <div className="min-w-0">
                     <span className="font-medium">{item.name}</span>
                     {data.quantity && (
                       <span className="text-text-secondary ml-2">— {data.quantity}</span>
@@ -1173,6 +1253,8 @@ function FoodBlockSurvey({
                     {data.notes && (
                       <p className="text-xs text-text-tertiary">{data.notes}</p>
                     )}
+                    </div>
+                    <SurveyBuyStatus blockId={block.id} item={item} participants={participants} />
                   </div>
                 );
               })}

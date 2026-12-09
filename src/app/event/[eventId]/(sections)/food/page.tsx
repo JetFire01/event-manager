@@ -6,6 +6,7 @@ import { EventParticipant, useEventDetails, useMoney, useCurrency } from "@/comp
 import { Card, EmptyCard, ErrorText, SectionHeader } from "@/components/event/Section";
 import { FieldRow, PersonField, TextAreaField, TextField, ToggleField } from "@/components/event/Fields";
 import { useItemActions } from "@/components/event/useItemActions";
+import { BuyStatus } from "@/components/event/BuyStatus";
 import { SortableList } from "@/components/event/Sortable";
 import { AIShoppingListModal } from "@/components/event/AIShoppingListModal";
 import { useDirectory } from "@/components/event/TemplatePicker";
@@ -19,7 +20,7 @@ import { buildMenu, Dish, Drink, drinkList, MEALS, MenuDay, Purchase, purchases 
 import { setDrinks } from "@/lib/alcohol";
 import { eventApi, parseJson, saveMyResponse } from "@/lib/event-api";
 import { copyText } from "@/lib/clipboard";
-import { compact, numText, payerId, str, toNumber, withPayer } from "@/lib/items";
+import { compact, isBought, numText, payerId, str, toNumber, withPayer } from "@/lib/items";
 import {
   type AlcoholUnit,
   formatNumber,
@@ -82,7 +83,8 @@ export default function FoodPage() {
     </button>
   );
 
-  async function patchPurchase(p: Purchase, changes: Record<string, unknown>) {
+  // «Куплю» / «Купил» у покупки или напитка.
+  async function patchRow(p: Purchase | Drink, changes: Record<string, unknown>) {
     await actions.run(() => eventApi.updateItem(event!.id, p.blockId, p.id, p.name, { ...p.data, ...changes }));
   }
 
@@ -211,7 +213,15 @@ export default function FoodPage() {
         </Card>
       )}
 
-      <BlockHeader label={`${t("food.alcohol", lang)}${drinks.length ? ` · ${drinks.length}` : ""}`}>
+      <BlockHeader
+        label={`${t("food.alcohol", lang)}${
+          drinks.length
+            ? ` · ${t("food.boughtOf", lang)
+                .replace("{n}", String(drinks.filter((d) => d.bought).length))
+                .replace("{total}", String(drinks.length))}`
+            : ""
+        }`}
+      >
         {editLink}
         {editing && (
           <button
@@ -265,6 +275,16 @@ export default function FoodPage() {
                 )}
               </span>
               <span className="ml-auto flex items-center gap-4">
+                {/* Одна ширина у всех статусов — цены и «Пью» стоят ровно. */}
+                <span className="flex justify-end sm:w-[6.5rem]">
+                  <BuyStatus
+                    row={d}
+                    me={me}
+                    lang={lang}
+                    onTake={() => patchRow(d, { buyerUserId: me, buyerName: user.nickname })}
+                    onBought={() => patchRow(d, { bought: true })}
+                  />
+                </span>
                 <Price cost={d.cost} />
                 <Segmented
                   size="sm"
@@ -376,8 +396,8 @@ export default function FoodPage() {
                 purchase={p}
                 me={me}
                 lang={lang}
-                onTake={() => patchPurchase(p, { buyerUserId: me, buyerName: user.nickname })}
-                onBought={() => patchPurchase(p, { bought: true })}
+                onTake={() => patchRow(p, { buyerUserId: me, buyerName: user.nickname })}
+                onBought={() => patchRow(p, { bought: true })}
               />
             ))
           )}
@@ -617,23 +637,8 @@ function PurchaseRow({
   onTake: () => void;
   onBought: () => void;
 }) {
-  const pill = "px-3.5 py-1 rounded-full bg-accent-soft text-accent text-[13px] font-semibold";
   const nobody = t("section.nobody", lang).toLowerCase();
-  let status;
-  if (p.bought) status = <span className="text-[13px] font-semibold text-positive">✓ {t("food.bought", lang)}</span>;
-  else if (!p.buyer)
-    status = (
-      <button type="button" onClick={onTake} className={pill}>
-        {t("food.take", lang)}
-      </button>
-    );
-  else if (p.buyerId === me)
-    status = (
-      <button type="button" onClick={onBought} className={pill}>
-        {t("food.markBought", lang)}
-      </button>
-    );
-  else status = <span className="text-[13px] font-semibold text-notice">{t("food.notBought", lang)}</span>;
+  const status = <BuyStatus row={p} me={me} lang={lang} onTake={onTake} onBought={onBought} />;
   const sub = [p.quantity, p.notes, p.source].filter(Boolean).join(" · ");
 
   return (
@@ -859,6 +864,7 @@ function DrinkSheet({
   const [source, setSource] = useState(str(initial.source));
   const [cost, setCost] = useState(numText(initial.cost));
   const [buyer, setBuyer] = useState(payerId(participants, initial.buyerUserId, initial.buyerName));
+  const [bought, setBought] = useState(isBought(initial));
   const [localError, setLocalError] = useState("");
   const volumeLabel = t("food.bottleVolume", lang);
 
@@ -874,6 +880,8 @@ function DrinkSheet({
         volumeL: unit === "bottle" ? parseNumber(volume) : undefined,
         source: source.trim(),
         cost: toNumber(cost),
+        // У новой позиции отметки нет: вписанная цена — «куплено» (isBought).
+        bought: drink ? bought : undefined,
       },
       participants,
       buyer,
@@ -929,6 +937,9 @@ function DrinkSheet({
       <SheetGroup>
         <TextField label={t("items.price", lang)} type="number" value={cost} onChange={setCost} placeholder={t("food.optional", lang)} suffix={currency} />
         <PersonField label={t("food.whoBuys", lang)} value={buyer} onChange={setBuyer} participants={participants} emptyLabel={t("section.nobody", lang).toLowerCase()} />
+        {drink && (
+          <ToggleField label={t("food.alreadyBought", lang)} checked={bought} onChange={setBought} />
+        )}
       </SheetGroup>
     </Sheet>
   );
@@ -970,7 +981,7 @@ function PurchaseSheet({
   const [source, setSource] = useState(str(initial.source));
   const [cost, setCost] = useState(numText(initial.cost));
   const [buyer, setBuyer] = useState(payerId(participants, initial.buyerUserId, initial.buyerName));
-  const [bought, setBought] = useState(initial.bought === true);
+  const [bought, setBought] = useState(isBought(initial));
   const [notes, setNotes] = useState(str(initial.notes));
   const [localError, setLocalError] = useState("");
 
@@ -986,7 +997,8 @@ function PurchaseSheet({
         source: source.trim(),
         notes: notes.trim(),
         cost: toNumber(cost),
-        bought: bought || undefined,
+        // У новой позиции отметки нет: вписанная цена — «куплено» (isBought).
+        bought: purchase ? bought : undefined,
       },
       participants,
       buyer,
@@ -1031,7 +1043,7 @@ function PurchaseSheet({
           emptyLabel={t("section.nobody", lang).toLowerCase()}
         />
         {purchase && (
-          <ToggleField label={t("food.alreadyBought", lang)} checked={bought || !!toNumber(cost)} onChange={setBought} />
+          <ToggleField label={t("food.alreadyBought", lang)} checked={bought} onChange={setBought} />
         )}
       </SheetGroup>
       <SheetGroup>

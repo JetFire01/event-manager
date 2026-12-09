@@ -1,12 +1,13 @@
 // Команда бота /things («мои вещи»): что взять и купить на ближайшие тусовки, с кнопками
-// «упаковано» — это те же отметки, что в разделе «Мои вещи» на сайте.
+// «упаковано» (вещи) и «куплено» (продукты, алкоголь) — те же отметки, что в разделе «Мои вещи»
+// на сайте.
 import { prisma } from "@/lib/db";
 import { touchEvent } from "@/lib/activity";
 import { ARCHIVED_ERROR } from "@/lib/event-access";
 import { EVENT_DETAILS, loadEvent, type DetailedEvent } from "@/lib/event-load";
 import { eventEnd, eventStart, localDay } from "@/lib/lifecycle";
 import { formatDateRange } from "@/lib/overview";
-import { PACKED, packingList, packingMessage } from "@/lib/packing";
+import { PACKED, isShopping, packingList, packingMessage } from "@/lib/packing";
 import { tg, type TgUser } from "@/lib/telegram";
 
 export const PACK_PREFIX = "pack:";
@@ -80,7 +81,8 @@ export async function sendThings(chatId: number, from: TgUser) {
   }
 }
 
-// Кнопка под сообщением /things: ставит или снимает отметку «упаковано» и обновляет сообщение.
+// Кнопка под сообщением /things: ставит или снимает отметку «упаковано» (у «Купить», продуктов и алкоголя —
+// «куплено») и обновляет сообщение.
 export async function handlePackCallback(q: CallbackQuery) {
   const answer = (text?: string) =>
     tg("answerCallbackQuery", { callback_query_id: q.id, ...(text && { text }) });
@@ -101,6 +103,14 @@ export async function handlePackCallback(q: CallbackQuery) {
   const mine = packingList(event, user.id).find((i) => i.id === itemId);
   if (!mine) {
     await answer("Этой вещи больше нет в твоём списке");
+  } else if (isShopping(mine)) {
+    // Как на сайте: снятая отметка — bought: false, цена остаётся. Цену в боте не спрашиваем.
+    const data = { ...mine.data, bought: !mine.bought };
+    await prisma.$transaction([
+      prisma.blockItem.update({ where: { id: itemId }, data: { data: JSON.stringify(data) } }),
+      touchEvent(event.id),
+    ]);
+    await answer(mine.bought ? "Отметка снята" : "Куплено ✅");
   } else if (mine.packedClaimId) {
     await prisma.$transaction([prisma.claim.deleteMany({ where: { id: mine.packedClaimId } }), touchEvent(event.id)]);
     await answer("Отметка снята");

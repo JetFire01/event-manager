@@ -3,8 +3,9 @@
 // с поддельным Telegram (tests/helpers.mjs).
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
-import { packLabel, packReminderText, packingList, packingMessage } from "../src/lib/packing.ts";
+import { isShopping, packCounts, packLabel, packReminderText, packingList, packingMessage } from "../src/lib/packing.ts";
 import { chatDebtsText, chatSummaryText } from "../src/lib/chat-summary.ts";
+import { isBought } from "../src/lib/items.ts";
 import { createBrowser } from "./browser.mjs";
 import { addBlock, addItem, createApp, createEvent, people, say, sleep, waitFor } from "./helpers.mjs";
 
@@ -34,7 +35,21 @@ const sample = {
       id: "f",
       type: "food",
       config: "{}",
-      items: [item("bread", "Хлеб", { buyerUserId: "a", quantity: "2 буханки" }), item("water", "Вода", { quantity: "5 л" })],
+      items: [
+        item("bread", "Хлеб", { buyerUserId: "a", quantity: "2 буханки" }),
+        item("water", "Вода", { quantity: "5 л" }),
+        item("tea", "Чай", { buyerUserId: "a", bought: true }),
+      ],
+    },
+    {
+      id: "al",
+      type: "alcohol",
+      config: "{}",
+      items: [
+        item("wine", "Вино", { buyerUserId: "a", quantity: 6, unit: "bottle", volumeL: 0.75 }),
+        item("beer", "Пиво", { buyerUserId: "b", quantity: 10, unit: "liter" }),
+        item("cider", "Сидр", { buyerUserId: "a", cost: 12 }),
+      ],
     },
   ],
   participants: [
@@ -45,36 +60,76 @@ const sample = {
 };
 
 describe("расчёты", () => {
-  test("«Мои вещи»: что взять (своё и «у каждого своё») и что купить", () => {
+  test("«Мои вещи»: взять, купить, продукты и алкоголь; счётчики «упаковано» и «куплено»", () => {
     const list = packingList(sample, "a");
     assert.deepEqual(
-      list.map((i) => [packLabel(i), i.buy, i.bought, i.everyone, !!i.packedClaimId]),
+      list.map((i) => [packLabel(i), i.group, i.bought, i.everyone, !!i.packedClaimId]),
       [
-        ["Котелок × 2", false, false, false, true],
-        ["Спальник", false, false, true, false],
-        ["Газ — 2 баллона", true, true, false, false],
-        ["Хлеб — 2 буханки", true, false, false, false],
+        ["Котелок × 2", "take", false, false, true],
+        ["Спальник", "take", false, true, false],
+        ["Газ — 2 баллона", "buy", false, false, false],
+        ["Хлеб — 2 буханки", "food", false, false, false],
+        ["Чай", "food", true, false, false],
+        ["Вино — 6 бутылок по 0,75 л", "alcohol", false, false, false],
+        ["Сидр", "alcohol", true, false, false],
       ]
     );
-    assert.deepEqual(packingList(sample, "b").map(packLabel), ["Спальник", "Пила"]);
+    // «Купить» (вещи) теперь тоже считается в «куплено».
+    assert.deepEqual(packCounts(list), { packed: 1, toPack: 2, bought: 2, toBuy: 5 });
+    assert.deepEqual(packingList(sample, "b").map(packLabel), ["Спальник", "Пила", "Пиво — 10 л"]);
+    assert.deepEqual(
+      packingList(sample, "a", "en").filter((i) => i.group === "alcohol").map(packLabel),
+      ["Вино — 6 bottles × 0.75 l", "Сидр"]
+    );
   });
 
-  test("сообщение бота и напоминание накануне — только неупакованное", () => {
+  test("«куплено»: отметка bought, без неё — вписанная цена; снятая отметка цену не трогает", () => {
+    assert.equal(isBought({}), false);
+    assert.equal(isBought({ cost: 12 }), true);
+    assert.equal(isBought({ bought: true }), true);
+    assert.equal(isBought({ bought: false, cost: 12 }), false);
+    const unmarked = {
+      ...sample,
+      blocks: sample.blocks.map((b) => ({
+        ...b,
+        items: b.items.map((i) => (i.id === "cider" ? { ...i, data: JSON.stringify({ ...JSON.parse(i.data), bought: false }) } : i)),
+      })),
+    };
+    const cider = packingList(unmarked, "a").find((i) => i.id === "cider");
+    assert.deepEqual([cider.bought, cider.cost], [false, 12]);
+  });
+
+  test("сообщение бота и напоминание накануне — только неупакованное и некупленное", () => {
     const list = packingList(sample, "a");
     const message = packingMessage({ id: "ev1", title: "Сплав", dates: "6–8 июля" }, list, "https://t.example/");
-    assert.match(message.text, /^🎒 «Сплав» · 6–8 июля\n\nВзять:\n✅ Котелок × 2\n▫️ Спальник \(у каждого своё\)\n/);
-    assert.match(message.text, /Купить:\n▫️ Газ — 2 баллона\n▫️ Хлеб — 2 буханки \(не куплено\)\n/);
-    assert.match(message.text, /Упаковано 1 из 4/);
+    assert.match(message.text, /^🎒 «Сплав» · 6–8 июля\n\nВзять:\n✅ Котелок × 2\n▫️ Спальник \(у каждого своё\)\n\n/);
+    assert.match(message.text, /\n\nКупить:\n▫️ Газ — 2 баллона\n\nПродукты:\n▫️ Хлеб — 2 буханки\n✅ Чай\n\n/);
+    assert.match(message.text, /\n\nАлкоголь:\n▫️ Вино — 6 бутылок по 0,75 л\n✅ Сидр\n\n/);
+    assert.match(message.text, /Упаковано 1 из 2 · куплено 2 из 5\. Нажимай/);
     assert.ok(message.text.endsWith("\nhttps://t.example/event/ev1/packing"));
-    assert.deepEqual(message.keyboard.flat().map((b) => b.callback_data), ["pack:pot", "pack:bag", "pack:gas", "pack:bread"]);
+    assert.deepEqual(
+      message.keyboard.flat().map((b) => b.callback_data),
+      ["pack:pot", "pack:bag", "pack:gas", "pack:bread", "pack:tea", "pack:wine", "pack:cider"]
+    );
 
     const text = packReminderText({ id: "ev1", title: "Сплав" }, list, "https://t.example");
     assert.match(text, /^Завтра — «Сплав»/);
-    assert.match(text, /Не забудь взять:\n• Спальник \(у каждого своё\)\n• Газ — 2 баллона\n/);
-    assert.match(text, /Ещё купить:\n• Хлеб — 2 буханки\n/);
-    assert.doesNotMatch(text, /Котелок/);
-    const packedAll = list.map((i) => ({ ...i, packedClaimId: "x" }));
-    assert.equal(packReminderText({ id: "ev1", title: "Сплав" }, packedAll), null);
+    assert.match(text, /Не забудь взять:\n• Спальник \(у каждого своё\)\n\n/);
+    assert.match(text, /Ещё купить:\n• Газ — 2 баллона\n• Хлеб — 2 буханки\n• Вино — 6 бутылок по 0,75 л\n\n/);
+    assert.doesNotMatch(text, /Котелок|Чай|Сидр/);
+
+    const done = list.map((i) => ({ ...i, packedClaimId: "x", bought: true }));
+    assert.equal(packReminderText({ id: "ev1", title: "Сплав" }, done), null);
+    assert.match(packingMessage({ id: "ev1", title: "Сплав", dates: "" }, done).text, /Всё упаковано и куплено 👍/);
+    // Купить нечего — только «упаковано», и наоборот.
+    const things = list.filter((i) => !isShopping(i));
+    assert.match(packingMessage({ id: "ev1", title: "Сплав", dates: "" }, things).text, /\nУпаковано 1 из 2\. Нажимай/);
+    const shop = list.filter(isShopping);
+    assert.match(packingMessage({ id: "ev1", title: "Сплав", dates: "" }, shop).text, /\nКуплено 2 из 5\. Нажимай/);
+    assert.match(
+      packingMessage({ id: "ev1", title: "Сплав", dates: "" }, shop.map((i) => ({ ...i, bought: true }))).text,
+      /\nВсё куплено 👍/
+    );
   });
 
   test("сводка для чата: кто едет, чего не хватает, кто кому переводит", () => {
@@ -151,7 +206,7 @@ describe("ссылка-приглашение", () => {
 });
 
 describe("мои вещи", () => {
-  test("/things: список с кнопками «упаковано» — те же отметки, что на сайте", async () => {
+  test("/things: кнопки «упаковано» и «куплено» — те же отметки, что на сайте", async () => {
     const event = await createEvent(owner, { title: "Поход за грибами" });
     await join(anna, event);
     const annaId = (await anna.me()).userId;
@@ -162,13 +217,14 @@ describe("мои вещи", () => {
     assert.ok(claimed.status < 300, claimed.text);
     const food = await addBlock(owner, event, "food");
     const bread = await addItem(owner, event, food, "Хлеб", { quantity: "2 буханки", buyerUserId: annaId });
+    const alcohol = await addBlock(owner, event, "alcohol");
+    const wine = await addItem(owner, event, alcohol, "Вино", { buyerUserId: annaId });
 
     const message = await ask(people.anna, "/things", undefined, /Поход за грибами/);
-    assert.match(message.text, /Взять:\n▫️ Котелок × 2\n▫️ Спальник \(у каждого своё\)\n/);
-    assert.match(message.text, /Купить:\n▫️ Хлеб — 2 буханки \(не куплено\)\n/);
-    assert.match(message.text, /Упаковано 0 из 3/);
+    assert.match(message.text, /Взять:\n▫️ Котелок × 2\n▫️ Спальник \(у каждого своё\)\n\nПродукты:\n▫️ Хлеб — 2 буханки\n\nАлкоголь:\n▫️ Вино\n/);
+    assert.match(message.text, /Упаковано 0 из 2 · куплено 0 из 2/);
     const buttons = message.reply_markup.inline_keyboard.flat();
-    assert.deepEqual(buttons.map((b) => b.callback_data), [`pack:${pot}`, `pack:${bag}`, `pack:${bread}`]);
+    assert.deepEqual(buttons.map((b) => b.callback_data), [`pack:${pot}`, `pack:${bag}`, `pack:${bread}`, `pack:${wine}`]);
 
     const press = (id, messageId) =>
       app.telegram.push({
@@ -183,30 +239,76 @@ describe("мои вещи", () => {
       waitFor("сообщение обновилось", () =>
         app.telegram.calls.find((c) => c.method === "editMessageText" && c.params.message_id === messageId)
       );
+    const answered = (messageId) =>
+      waitFor("ответ на кнопку", () =>
+        app.telegram.calls.find((c) => c.method === "answerCallbackQuery" && c.params.callback_query_id === `q${messageId}`)
+      );
     press(pot, 501);
-    assert.match((await edited(501)).params.text, /✅ Котелок × 2[\s\S]*Упаковано 1 из 3/);
-    const answer = app.telegram.calls.find((c) => c.method === "answerCallbackQuery" && c.params.callback_query_id === "q501");
-    assert.equal(answer.params.text, "Упаковано ✅");
+    assert.match((await edited(501)).params.text, /✅ Котелок × 2[\s\S]*Упаковано 1 из 2 · куплено 0 из 2/);
+    assert.equal((await answered(501)).params.text, "Упаковано ✅");
+    const itemOnSite = async (id) =>
+      (await anna.get(event.url)).json.blocks.flatMap((b) => b.items).find((i) => i.id === id);
     const packedOnSite = async () =>
-      (await anna.get(event.url)).json.blocks
-        .flatMap((b) => b.items)
-        .find((i) => i.id === pot)
-        .claims.some((c) => c.claimType === "packed" && c.user.id === annaId);
+      (await itemOnSite(pot)).claims.some((c) => c.claimType === "packed" && c.user.id === annaId);
+    const boughtOnSite = async (id) => JSON.parse((await itemOnSite(id)).data).bought === true;
     assert.equal(await packedOnSite(), true);
 
-    // На сайте — тот же список; отметка из бота уже стоит.
+    // У продуктов кнопка ставит «куплено» — ту же отметку, что «Купил» в «Еде и покупках».
+    press(bread, 503);
+    assert.match((await edited(503)).params.text, /✅ Хлеб — 2 буханки[\s\S]*куплено 1 из 2/);
+    assert.equal((await answered(503)).params.text, "Куплено ✅");
+    assert.equal(await boughtOnSite(bread), true);
+    const breadData = JSON.parse((await itemOnSite(bread)).data);
+    assert.equal(breadData.quantity, "2 буханки", "остальные данные покупки на месте");
+
+    // На сайте — тот же список; отметки из бота уже стоят.
     // Первый заход открыл бы опросник — он уже позади.
     assert.equal((await anna.post(`${event.url}/visit`)).status, 200);
     await withScreen({ client: anna }, async (s) => {
       await s.open(`/event/${event.id}/packing`);
-      await s.waitForText("Мои вещи", "Упаковано 1 из 3", "Котелок", "у каждого своё", "Хлеб", "не куплено");
+      await s.waitForText("Мои вещи", "Упаковано 1 из 2", "Куплено 1 из 2", "Взять", "Продукты", "Алкоголь");
+      await s.waitForText("Котелок", "у каждого своё", "Хлеб", "Вино");
       await s.click('[aria-label="Спальник"]');
-      await s.waitForText("Упаковано 2 из 3");
+      await s.waitForText("Упаковано 2 из 2");
+      // Цены нет — первая отметка спрашивает её в окошке.
+      await s.click('[aria-label="Вино"]');
+      await s.waitForText("Сколько заплатили? Цена попадёт в «Деньги»");
+      await s.fill('input[aria-label="Цена"]', "30");
+      await s.press("Готово");
+      await s.waitForText("Куплено 2 из 2", "30\u00a0BYN");
+      await s.waitForNoText("Сколько заплатили? Цена попадёт в «Деньги»");
+      assert.equal(await boughtOnSite(wine), true);
+      assert.equal(JSON.parse((await itemOnSite(wine)).data).cost, 30);
+      // В «Еде и покупках» напиток теперь тоже куплен.
+      await s.open(`/event/${event.id}/food`);
+      await s.waitForText("Алкоголь · куплено 1 из 1", "Список покупок · куплено 1 из 1");
+      // Снять отметку можно и с ценой: цена остаётся, окошка нет.
+      await s.open(`/event/${event.id}/packing`);
+      await s.waitForText("Куплено 2 из 2");
+      await s.click('[aria-label="Вино"]');
+      await s.waitForText("Куплено 1 из 2");
+      assert.equal(await s.sees("Сколько заплатили? Цена попадёт в «Деньги»"), false);
+      await s.open(`/event/${event.id}/food`);
+      await s.waitForText("Алкоголь · куплено 0 из 1", "Купил");
     });
+    assert.equal(await boughtOnSite(wine), false);
+    assert.equal(JSON.parse((await itemOnSite(wine)).data).cost, 30, "цена осталась");
 
     press(pot, 502);
-    assert.match((await edited(502)).params.text, /▫️ Котелок × 2[\s\S]*Упаковано 1 из 3/);
+    assert.match((await edited(502)).params.text, /▫️ Котелок × 2[\s\S]*Упаковано 1 из 2/);
     assert.equal(await packedOnSite(), false);
+    press(bread, 504);
+    assert.equal((await answered(504)).params.text, "Отметка снята");
+    assert.match((await edited(504)).params.text, /▫️ Хлеб[\s\S]*куплено 0 из 2/);
+    assert.equal(await boughtOnSite(bread), false);
+
+    // Цена вписана, отметка снята — в боте кнопка снова ставит «куплено», цена та же.
+    press(wine, 505);
+    assert.equal((await answered(505)).params.text, "Куплено ✅");
+    assert.deepEqual(
+      [await boughtOnSite(wine), JSON.parse((await itemOnSite(wine)).data).cost],
+      [true, 30]
+    );
 
     // «мои вещи» обычным текстом тоже работает; незнакомцу — сначала войти.
     assert.match((await ask(people.anna, "Мои вещи", undefined, /Поход за грибами/)).text, /✅ Спальник/);
