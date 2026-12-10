@@ -3,20 +3,6 @@ import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { PLACE_ERROR, templatePlace } from "@/lib/event-template";
 
-export async function GET(
-  _request: NextRequest,
-  { params }: { params: Promise<{ templateId: string }> }
-) {
-  const { templateId } = await params;
-  const template = await prisma.eventTemplate.findUnique({
-    where: { id: templateId },
-  });
-  if (!template) {
-    return NextResponse.json({ error: "Шаблон не найден" }, { status: 404 });
-  }
-  return NextResponse.json(template);
-}
-
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ templateId: string }> }

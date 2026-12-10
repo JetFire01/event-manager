@@ -933,6 +933,8 @@ describe("еда и покупки", () => {
       // «Вещи»: «Куплю» → «Купил».
       await s.open(`${event.page}/items`);
       await s.waitForText("покупает Owner");
+      // Переключателя «Моё / Вся тусовка» нет: своё — в «Моих вещах».
+      assert.equal(await s.page.$('[role="group"][aria-label="Показать"]'), null);
       await s.press("Куплю", "Газ");
       await waitFor("газ взят", async () => (await dataOf("equipment", gas)).buyerUserId === ownerId);
       // Пока строка «Газ» не обновилась, ближайшая «Купил» — у «Пакетов».
@@ -1465,11 +1467,15 @@ describe("страница тусовки", () => {
 
     await withScreen({ client: owner }, async (s) => {
       await s.open(`${event.page}/overview`);
-      await s.waitForText("Должен\n−10\u00a0BYN", "Ты → Гоша\nждём\n10\u00a0BYN");
-      // «Я перевёл» в «Деньгах» — в «Обзоре» перевод остаётся, но уже со статусом.
-      assert.equal((await owner.post(`${event.url}/transfers`, { toUserId: goshaId, amount: 10 })).status, 201);
-      await s.open(`${event.page}/overview`);
+      // Мой долг — с кнопкой «Перевёл» вместо «ждём»; нажатие отмечает перевод, как «Я перевёл» в «Деньгах».
+      await s.waitForText("Должен\n−10\u00a0BYN", "Ты → Гоша\nПеревёл\n10\u00a0BYN");
+      await s.press("Перевёл");
       await s.waitForText("Баланс\n0", "Ты → Гоша\n✓ переведено\n10\u00a0BYN");
+      const transfers = (await owner.get(event.url)).json.transfers;
+      assert.deepEqual(
+        transfers.map((tr) => [tr.fromUserId, tr.toUserId, tr.amount]),
+        [[ownerId, goshaId, 10]]
+      );
     });
   });
 
@@ -1620,7 +1626,7 @@ describe("страница тусовки", () => {
     });
     await withScreen({ client: anna }, async (s) => {
       await s.open(`${event.page}/overview`);
-      await s.waitForText("Должен\n−15\u00a0CHF", "Ты → Owner\nждём\n15\u00a0CHF");
+      await s.waitForText("Должен\n−15\u00a0CHF", "Ты → Owner\nПеревёл\n15\u00a0CHF");
       assert.equal(await s.page.$('[role="group"][aria-label="Валюта"]'), null);
       // Поле цены — с кодом валюты справа.
       await s.open(`${event.page}/food`);
@@ -1635,7 +1641,6 @@ describe("страница тусовки", () => {
 });
 
 describe("ночлег", () => {
-  const modal = ".fixed.inset-0";
   const lodgingOf = async (event) =>
     Object.fromEntries(
       (await owner.get(event.url)).json.blocks.find((b) => b.type === "tent").items.map((i) => [i.name, JSON.parse(i.data)])

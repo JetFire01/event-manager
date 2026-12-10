@@ -30,7 +30,6 @@ export interface EventBlock {
 export interface EventParticipant {
   id: string;
   attending: string;
-  arrivalDay: number | null;
   userId: string;
   surveyDoneAt?: string | null; // нажал «Сохранить ответы» в опроснике
   user: { id: string; nickname: string; telegramUsername?: string | null };
@@ -52,7 +51,6 @@ export interface EventDetails {
   archivedAt?: string | null; // в архиве — только чтение (переводы отмечать можно)
   participants: EventParticipant[];
   blocks: EventBlock[];
-  purchases?: { id: string; item: string; amount: number; buyer: { id: string; nickname: string } }[];
   invites?: { telegramUsername: string }[];
   transfers?: { id: string; fromUserId: string; toUserId: string; amount: number }[];
 }

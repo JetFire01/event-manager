@@ -151,7 +151,6 @@ describe("архив", () => {
     const [ownerId, annaId] = [await idOf(owner), await idOf(anna)];
     for (const [client, method, path, body] of [
       [anna, "patch", "", { description: "новое" }],
-      [anna, "post", "/purchases", { item: "Хлеб", amount: 100 }],
       [anna, "post", "/claims", { itemId: "any", claimType: "take" }],
       [anna, "post", `/blocks/${blockId}/items`, { name: "Котелок", data: {} }],
       [anna, "patch", `/blocks/${blockId}/items`, { updateBlock: true, config: {} }],

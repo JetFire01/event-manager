@@ -69,7 +69,6 @@ const closedRoutes = [
   ["DELETE", ""],
   ["GET", "/sync"],
   ["POST", "/blocks", { type: "food", title: "Взлом", config: {} }],
-  ["PATCH", "/blocks", {}],
   ["POST", "/blocks/any/items", { name: "Взлом", data: {} }],
   ["PATCH", "/blocks/any/items", {}],
   ["DELETE", "/blocks/any/items"],
@@ -77,8 +76,6 @@ const closedRoutes = [
   ["POST", "/visit"],
   ["POST", "/claims", { blockItemId: "any", claimType: "bring" }],
   ["DELETE", "/claims?claimId=any"],
-  ["POST", "/purchases", {}],
-  ["DELETE", "/purchases?purchaseId=any"],
   ["POST", "/participants", {}],
   ["POST", "/ai-shopping-list", {}],
   ["PUT", "/access", { open: true }],
@@ -128,7 +125,7 @@ test("опросник сохраняется, устаревшая версия
   });
   const response = { startDate: "2026-12-05", endDate: "2026-12-07" };
   for (const client of [owner, anna, boris, gosha]) {
-    assert.equal((await client.put(`${event.url}/responses`, { attending: "yes", arrivalDay: 1 })).status, 200);
+    assert.equal((await client.put(`${event.url}/responses`, { attending: "yes" })).status, 200);
     const saved = await client.put(`${event.url}/responses`, { blockId, response, expectedVersion: 0 });
     assert.equal(saved.status, 200);
     assert.equal(saved.json.version, 1);

@@ -128,7 +128,6 @@ const translations = {
   "auth.telegramRetry": { ru: "Попробовать снова", en: "Try again" },
   "auth.telegramUnavailable": { ru: "Вход через Telegram сейчас недоступен.", en: "Telegram login is unavailable right now." },
   "users.linkTelegram": { ru: "Привязать Telegram", en: "Link Telegram" },
-  "users.telegramLinked": { ru: "Telegram привязан", en: "Telegram linked" },
   "users.linkTelegramHint": { ru: "Привяжите Telegram, чтобы входить в этот аккаунт.", en: "Link Telegram to log in to this account." },
 
   // Events
@@ -153,8 +152,6 @@ const translations = {
   "access.passwordHint": { ru: "Друзьям понадобятся номер тусовки и этот пароль.", en: "Friends will need the event number and this password." },
   "access.passwordMin": { ru: "Пароль — минимум 4 символа", en: "Password must be at least 4 characters" },
   "access.code": { ru: "Номер тусовки", en: "Event number" },
-  "access.shareHint": { ru: "Отправьте номер друзьям — они нажмут «Присоединиться к тусовке» на главной.", en: "Send the number to friends — they tap “Join an event” on the home page." },
-  "access.copy": { ru: "Скопировать", en: "Copy" },
   "auth.unavailable": { ru: "Сервер не отвечает, пробуем ещё раз…", en: "The server is not responding, retrying…" },
   "access.copied": { ru: "Скопировано", en: "Copied" },
   "access.inviteLink": { ru: "Ссылка-приглашение", en: "Invite link" },
@@ -167,8 +164,6 @@ const translations = {
   "access.save": { ru: "Сохранить", en: "Save" },
   "access.saved": { ru: "Сохранено", en: "Saved" },
   "currency.title": { ru: "Валюта", en: "Currency" },
-  "access.nowOpen": { ru: "Сейчас тусовка открытая", en: "The event is currently open" },
-  "access.nowPassword": { ru: "Сейчас тусовка под паролем", en: "The event is currently password-protected" },
   "access.error": { ru: "Не удалось сохранить", en: "Could not save" },
   "event.noAccess": { ru: "Нет доступа к этой тусовке", en: "You don't have access to this event" },
   "event.loadFailed": { ru: "Не удалось загрузить тусовку", en: "Couldn't load the event" },
@@ -243,7 +238,6 @@ const translations = {
   "survey.areYouGoing": { ru: "Вы идёте?", en: "Are you going?" },
   "survey.yes": { ru: "Да", en: "Yes" },
   "survey.no": { ru: "Нет", en: "No" },
-  "survey.notSure": { ru: "Не уверен", en: "Not sure" },
   "survey.arrivalDate": { ru: "Дата приезда", en: "Arrival date" },
   "survey.departureDate": { ru: "Дата отъезда", en: "Departure date" },
   "survey.datesNotSet": { ru: "Даты мероприятия ещё не указаны в админке (блок \"Дата и место\")", en: "Event dates not set in admin (\"Date & Place\" block)" },
@@ -296,7 +290,6 @@ const translations = {
   "blockTitle.custom": { ru: "Новый блок", en: "New Block" },
 
   // Afterparty block
-  "afterparty.empty": { ru: "Пока нет комментариев", en: "No comments yet" },
 
   // Menu block
   "menu.expand": { ru: "Развернуть меню", en: "Expand menu" },
@@ -309,12 +302,10 @@ const translations = {
   "menu.cancel": { ru: "Отмена", en: "Cancel" },
   "menu.placeholder": { ru: "Например: шашлык", en: "e.g. shashlik" },
   "menu.empty": { ru: "Пока нет предложений", en: "No suggestions yet" },
-  "menu.byAdmin": { ru: "от админа", en: "by admin" },
   "menu.noDates": { ru: "Сначала задайте даты события в блоке «Дата и место».", en: "Please set event dates in the Date & Place block first." },
 
   // Common
   "common.back": { ru: "← Назад", en: "← Back" },
-  "common.price": { ru: "Цена", en: "Price" },
   "common.priceLabel": { ru: "Цена", en: "Price" },
   "common.forAll": { ru: "Для всех", en: "For all" },
   "common.departure": { ru: "Выезд", en: "Departure" },
@@ -333,13 +324,21 @@ const translations = {
   // AI shopping list
   "ai.generating": { ru: "ИИ думает…", en: "AI is thinking…" },
   "ai.modalTitle": { ru: "Список покупок от ИИ", en: "AI shopping list" },
-  "ai.empty": { ru: "ИИ ничего не предложил.", en: "AI returned no items." },
+  "ai.empty": { ru: "Нечего добавить.", en: "Nothing to add." },
+  "ai.allInList": {
+    ru: "Всё нужное уже есть в общем списке покупок.",
+    en: "Everything needed is already on the shopping list.",
+  },
   "ai.rationaleLabel": { ru: "Пояснение от ИИ", en: "AI rationale" },
-  "ai.metaAttending": { ru: "Идут участников", en: "Attending" },
+  "ai.metaPeople": { ru: "Людей в день", en: "People per day" },
   "ai.metaMenu": { ru: "Блюд в меню", en: "Menu items" },
-  "ai.metaNorms": { ru: "Нормы из справочника блюд", en: "Dish directory norms" },
-  "ai.metaNormsYes": { ru: "учтены", en: "applied" },
-  "ai.metaNormsNo": { ru: "не найдены", en: "not found" },
+  "ai.metaFromDirectory": { ru: "По справочнику блюд", en: "From the dish directory" },
+  "ai.metaFromAi": { ru: "Подобрал ИИ", en: "Picked by AI" },
+  "ai.metaMissing": {
+    ru: "Не удалось посчитать — нет в справочнике блюд",
+    en: "Couldn't calculate — not in the dish directory",
+  },
+  "ai.metaInList": { ru: "Уже есть в общем списке покупок", en: "Already on the shopping list" },
   "ai.metaPastComments": { ru: "Замечаний афтепати учтено", en: "Past comments used" },
   "ai.colName": { ru: "Продукт", en: "Product" },
   "ai.colQty": { ru: "Кол-во", en: "Qty" },
@@ -348,10 +347,6 @@ const translations = {
   "ai.approve": { ru: "Одобрить и сохранить", en: "Approve & save" },
   "ai.regenerate": { ru: "Перегенерировать", en: "Regenerate" },
   "ai.close": { ru: "Закрыть", en: "Close" },
-  "ai.errorNoMenu": {
-    ru: "В блоке Меню нет блюд. Сначала добавьте хотя бы одно блюдо.",
-    en: "Menu block has no dishes. Add at least one first.",
-  },
   "ai.errorGeneric": { ru: "Ошибка ИИ", en: "AI error" },
   "ai.saving": { ru: "Сохраняю…", en: "Saving…" },
   "ai.savedToFood": {
@@ -413,6 +408,7 @@ const translations = {
   "overview.money": { ru: "Деньги", en: "Money" },
   "overview.youTo": { ru: "Ты → {name}", en: "You → {name}" },
   "overview.toYou": { ru: "{name} → тебе", en: "{name} → you" },
+  "overview.iSent": { ru: "Перевёл", en: "Paid" },
   "overview.paid": { ru: "Оплачено тобой", en: "Paid by you" },
   "overview.share": { ru: "Твоя доля расходов", en: "Your share of costs" },
   "section.edit": { ru: "Изменить", en: "Edit" },
@@ -581,10 +577,6 @@ const translations = {
   "lodging.notesHint": { ru: "у озера", en: "by the lake" },
   "items.other": { ru: "Другое", en: "Other" },
   "items.empty": { ru: "Вещей пока нет", en: "No items yet" },
-  "items.emptyMine": { ru: "Вы пока ничего не везёте", en: "You aren't bringing anything yet" },
-  "items.scope": { ru: "Показать", en: "Show" },
-  "items.mine": { ru: "Моё", en: "Mine" },
-  "items.all": { ru: "Вся тусовка", en: "Everyone" },
   "items.thing": { ru: "Вещь", en: "Item" },
   "items.have": { ru: "Есть", en: "Have" },
   "items.who": { ru: "Кто везёт", en: "Who brings" },
@@ -658,7 +650,6 @@ const translations = {
   "food.deleteDish": { ru: "Удалить блюдо", en: "Delete dish" },
   "food.newPurchase": { ru: "Новая покупка", en: "New purchase" },
   "food.namePlaceholder": { ru: "Мясо для шашлыка", en: "Barbecue meat" },
-  "food.quantityPlaceholder": { ru: "6 кг", en: "6 kg" },
   "food.where": { ru: "Где купить", en: "Where to buy" },
   "food.wherePlaceholder": { ru: "Lidl", en: "Lidl" },
   "food.alreadyBought": { ru: "Уже куплено", en: "Already bought" },
@@ -770,11 +761,6 @@ export function blockTitle(type: string, title: string, lang: Lang): string {
   return known.some((k) => k.toLowerCase() === normalized) ? translations[titleKey][lang] : title;
 }
 
-export function blockTypeLabel(type: string, lang: Lang): string {
-  const key = BLOCK_LABEL_KEYS[type] as TranslationKey | undefined;
-  return key && translations[key] ? translations[key][lang] : type;
-}
-
 // Число со словом в нужной форме: plural(2, lang, ["вещь", "вещи", "вещей"], ["item", "items"]).
 export function plural(
   n: number,
@@ -822,8 +808,6 @@ const serverErrors: Record<string, string> = {
   "Свободных мест нет": "No free seats",
   "Присоединитесь к ивенту по его номеру": "Join the event by its number",
   "Получатель не участвует в тусовке": "The recipient is not in this event",
-  "Покупка не найдена": "Purchase not found",
-  "Покупатель не участвует в этом ивенте": "The buyer is not in this event",
   "Перевод не найден": "Transfer not found",
   "Организатора убрать нельзя": "The organizer can't be removed",
   "Номер тусовки — 6 цифр": "The event number is 6 digits",
@@ -838,7 +822,6 @@ const serverErrors: Record<string, string> = {
   "Некорректный порядок": "Invalid order",
   "Список изменился — обновите страницу": "The list has changed — reload the page",
   "Менять доступ может только создатель ивента": "Only the event creator can change access",
-  "ИИ не сформировал список": "The AI did not produce a list",
   "Изменять ивент могут только его участники": "Only participants can edit the event",
   "Заявка не найдена": "Sign-up not found",
   "Вы не участник этого ивента": "You are not in this event",

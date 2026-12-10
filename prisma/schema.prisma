@@ -17,7 +17,6 @@ model User {
   createdAt        DateTime @default(now())
 
   participants Participant[]
-  purchases    Purchase[]
   claims       Claim[]
 
   // Ники могут повторяться — различаем людей по @username в Telegram.
@@ -56,7 +55,6 @@ model Event {
 
   blocks       Block[]
   participants Participant[]
-  purchases    Purchase[]
   invites      EventInvite[]
   transfers    Transfer[]
   eventType    EventTemplate? @relation(fields: [eventTypeId], references: [id], onDelete: SetNull)
@@ -130,7 +128,6 @@ model Participant {
   eventId    String
   userId     String
   attending  String   @default("unknown")
-  arrivalDay Int?
   // Опросник: когда впервые открыл тусовку (тогда она открывается на опроснике)
   // и когда нажал «Сохранить ответы» — после этого вкладки «Опросник» нет.
   surveyOpenedAt DateTime?
@@ -153,7 +150,6 @@ model Block {
   title     String
   config    String   @default("{}")
   sortOrder Int      @default(0)
-  dayIndex  Int?
   updatedAt DateTime @default(now()) @updatedAt
 
   event           Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
@@ -204,23 +200,6 @@ model SurveyResponse {
   block       Block       @relation(fields: [blockId], references: [id], onDelete: Cascade)
 
   @@unique([participantId, blockId])
-}
-
-model Purchase {
-  id        String   @id @default(cuid())
-  eventId   String
-  buyerId   String
-  category  String
-  item      String
-  amount    Float
-  blockId   String?
-  splitRule String   @default("all")
-  createdAt DateTime @default(now())
-
-  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  buyer User  @relation(fields: [buyerId], references: [id])
-
-  @@index([eventId])
 }
 
 // Одноразовая заявка на вход/привязку через Telegram-бота.

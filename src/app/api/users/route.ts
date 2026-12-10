@@ -80,7 +80,6 @@ export async function DELETE(request: NextRequest) {
   await prisma.$transaction([
     prisma.claim.deleteMany({ where: { userId } }),
     prisma.participant.deleteMany({ where: { userId } }),
-    prisma.purchase.deleteMany({ where: { buyerId: userId } }),
     prisma.user.delete({ where: { id: userId } }),
   ]);
 

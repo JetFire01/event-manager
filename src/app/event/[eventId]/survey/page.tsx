@@ -45,7 +45,6 @@ interface BlockData {
 interface ParticipantData {
   id: string;
   attending: string;
-  arrivalDay: number | null;
   userId: string;
   surveyDoneAt?: string | null;
   surveyResponses: { blockId: string; response: string; version: number }[];
@@ -275,10 +274,7 @@ export default function SurveyPage() {
     await fetch(`/api/events/${eventId}/responses`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        attending,
-        arrivalDay: startDateStr ? 1 : null,
-      }),
+      body: JSON.stringify({ attending }),
     });
 
     let anyConflict = false;

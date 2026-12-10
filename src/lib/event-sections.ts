@@ -16,10 +16,6 @@ export const EVENT_SECTIONS = [
 
 export type EventSectionSlug = (typeof EVENT_SECTIONS)[number]["slug"];
 
-export function isEventSection(slug: string): slug is EventSectionSlug {
-  return EVENT_SECTIONS.some((s) => s.slug === slug);
-}
-
 export function sectionHref(eventId: string, slug: EventSectionSlug): string {
   return `/event/${eventId}/${slug}`;
 }

@@ -14,7 +14,6 @@ export const EVENT_DETAILS = {
   participants: {
     include: { user: { select: { id: true, nickname: true, telegramId: true } }, surveyResponses: true },
   },
-  purchases: { include: { buyer: { select: { id: true, nickname: true } } } },
   transfers: { select: { id: true, fromUserId: true, toUserId: true, amount: true }, orderBy: { createdAt: "asc" } },
 } satisfies Prisma.EventInclude;
 

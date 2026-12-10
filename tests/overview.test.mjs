@@ -113,8 +113,8 @@ describe("обзор: данные участника", () => {
   test("должник видит, кому переводит", () => {
     const data = buildOverview(trip(), "a");
     assert.deepEqual(data.money.iOwe, [
-      { to: "Гоша", amount: 10, sent: false },
-      { to: "Owner", amount: 10, sent: false },
+      { to: "Гоша", toUserId: "g", amount: 10, sent: false },
+      { to: "Owner", toUserId: "o", amount: 10, sent: false },
     ]);
     assert.equal(data.money.balance, -20);
     assert.equal(data.money.paid, 0);
@@ -125,8 +125,8 @@ describe("обзор: данные участника", () => {
     const event = { ...trip(), transfers: [{ id: "t1", fromUserId: "a", toUserId: "g", amount: 10 }] };
     const anna = buildOverview(event, "a").money;
     assert.deepEqual(anna.iOwe, [
-      { to: "Owner", amount: 10, sent: false },
-      { to: "Гоша", amount: 10, sent: true },
+      { to: "Owner", toUserId: "o", amount: 10, sent: false },
+      { to: "Гоша", toUserId: "g", amount: 10, sent: true },
     ]);
     assert.equal(anna.balance, -10);
     assert.deepEqual(buildOverview(event, "g").money.owedToMe, [{ from: "Аня", amount: 10, sent: true }]);

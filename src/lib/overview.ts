@@ -102,7 +102,7 @@ export interface OverviewData {
     paid: number;
     share: number;
     // Мои переводы по плану «кто кому»: сначала те, что ещё ждём, потом отмеченные (sent).
-    iOwe: { to: string; amount: number; sent: boolean }[];
+    iOwe: { to: string; toUserId: string; amount: number; sent: boolean }[];
     owedToMe: { from: string; amount: number; sent: boolean }[];
   } | null; // null — не едет, в расчёте не участвует
 }
@@ -210,7 +210,7 @@ export function buildOverview(event: OverviewEvent, userId: string): OverviewDat
       share: myMoney.share,
       iOwe: rows
         .filter((r) => r.fromUserId === me.id)
-        .map((r) => ({ to: name(r.toUserId), amount: r.amount, sent: !!r.transferId })),
+        .map((r) => ({ to: name(r.toUserId), toUserId: r.toUserId, amount: r.amount, sent: !!r.transferId })),
       owedToMe: rows
         .filter((r) => r.toUserId === me.id)
         .map((r) => ({ from: name(r.fromUserId), amount: r.amount, sent: !!r.transferId })),

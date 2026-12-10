@@ -15,6 +15,12 @@ const gemini = http.createServer((req, res) => {
   req.on("end", () => {
     const prompt = JSON.parse(Buffer.concat(chunks)).contents[0].parts[0].text;
     prompts.push(prompt);
+    // Сломанный ИИ — для «не удалось посчитать».
+    if (prompt.includes("СЛОМАЙСЯ")) {
+      res.statusCode = 500;
+      res.end("{}");
+      return;
+    }
     // «Список покупок на один день» спрашивает продукты на человека для блюд не из справочника.
     // «Загадочное» блюдо ИИ «не знает».
     const answer = prompt.includes("на ОДНОГО человека")
@@ -24,7 +30,8 @@ const gemini = http.createServer((req, res) => {
             .filter((name) => !name.includes("Загадочн"))
             .map((name) => ({ name, ingredients: [{ product: "рис", quantity: 50, unit: "г" }, { product: "Яйцо", quantity: 1, unit: "шт" }] })),
         }
-      : { items: [{ name: "Рис", quantity: "1 кг" }], rationale: "по нормам" };
+      : // «Сгенерировать список»: рис на килограмм для первого блюда из запроса.
+        { items: [{ name: "Рис", quantity: "1 кг", dishes: [prompt.match(/^1\. "(.+?)"/m)?.[1]] }], rationale: "по нормам" };
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] }));
   });
@@ -158,37 +165,86 @@ describe("список покупок по меню", () => {
   async function menuEvent(title, dishes) {
     const event = await createEvent(owner, { title });
     const menu = await addBlock(owner, event, "menu");
-    for (const dish of dishes) await addItem(owner, event, menu, dish, { dayIndex: 0, meal: "обед" });
+    for (const dish of dishes) await addItem(owner, event, menu, dish, { dayIndex: 0, meal: "lunch" });
     return event;
   }
+  const generate = async (event, body = {}) => {
+    const res = await owner.post(`${event.url}/ai-shopping-list`, body);
+    assert.equal(res.status, 200, res.text);
+    return res.json;
+  };
 
-  test("нормы берутся из справочника блюд, только для блюд из меню", async () => {
+  test("блюда из справочника считает сервер, ИИ спрашиваем только про остальные", async () => {
     for (const dish of [
-      { name: "Гречка с тушёнкой", ingredients: [{ product: "Гречка", quantity: "90", unit: "г" }] },
+      { name: "Гречка с тушёнкой", ingredients: [{ product: "Гречка", quantity: "90", unit: "г" }, { product: "Тушёнка", quantity: "0,5", unit: "шт" }] },
       { name: "Солянка", ingredients: [{ product: "Колбаса", quantity: "70", unit: "г" }] },
     ]) {
       assert.equal((await anna.post("/api/dishes", dish)).status, 201);
     }
     const event = await menuEvent("Поход с гречкой", ["  гречка С ТУШЁНКОЙ ", "Шарлотка"]);
-    const res = await owner.post(`${event.url}/ai-shopping-list`, {});
-    assert.equal(res.status, 200, res.text);
-    assert.equal(res.json.meta.foodNormsAvailable, true);
-    assert.deepEqual(res.json.items, [{ name: "Рис", quantity: "1 кг" }]);
-
+    assert.equal((await anna.post("/api/events/join", { code: event.code })).status, 201);
+    const asked = prompts.length;
+    const res = await generate(event);
+    // Без дат — каждое блюдо на всех, кто едет (организатор и Аня).
+    assert.deepEqual(res.items, [
+      { name: "Гречка", quantity: "180 г", notes: "гречка С ТУШЁНКОЙ" },
+      { name: "Тушёнка", quantity: "1 шт", notes: "гречка С ТУШЁНКОЙ" },
+      { name: "Рис", quantity: "1 кг", notes: "Шарлотка" },
+    ]);
+    assert.deepEqual(res.meta, {
+      menuItemsCount: 2,
+      people: { min: 2, max: 2 },
+      fromDirectory: ["гречка С ТУШЁНКОЙ"],
+      fromAi: ["Шарлотка"],
+      missing: [],
+      alreadyInList: [],
+      pastCommentsConsidered: 0,
+    });
+    assert.equal(prompts.length, asked + 1);
     const prompt = prompts.at(-1);
-    assert.match(prompt, /НОРМЫ РАСХОДА ИЗ СПРАВОЧНИКА БЛЮД/);
-    assert.match(prompt, /Блюдо: "Гречка с тушёнкой"/);
-    assert.match(prompt, /Гречка: 90 г/);
-    assert.doesNotMatch(prompt, /Солянка|Колбаса/);
+    assert.match(prompt, /^1\. "Шарлотка" \(обед\) — 2 чел\.$/m);
+    assert.doesNotMatch(prompt, /гречка|Гречка|Солянка|Колбаса/);
   });
 
-  test("если совпадений нет, ИИ придумывает сам", async () => {
-    const event = await menuEvent("Поход с шарлоткой", ["Шарлотка"]);
+  test("всё из справочника — ИИ не спрашиваем и пожелания не нужны", async () => {
+    const event = await menuEvent("Только гречка", ["Гречка с тушёнкой", "Солянка"]);
+    const asked = prompts.length;
+    const res = await generate(event, { extraInstructions: "побольше" });
+    assert.equal(prompts.length, asked);
+    assert.deepEqual(res.items.map((i) => [i.name, i.quantity]), [["Гречка", "90 г"], ["Тушёнка", "0,5 шт"], ["Колбаса", "70 г"]]);
+    assert.deepEqual([res.meta.fromAi, res.meta.missing, res.rationale], [[], [], ""]);
+  });
+
+  test("что уже есть в общем списке покупок, не предлагается; меньше нужного — предлагается разница", async () => {
+    const event = await menuEvent("Гречка и шарлотка", ["Гречка с тушёнкой", "Солянка", "Шарлотка"]);
+    const food = await addBlock(owner, event, "food");
+    await addItem(owner, event, food, "гречка", { quantity: 50, unit: "g" });
+    await addItem(owner, event, food, "Тушёнка", { quantity: "банка" });
+    await addItem(owner, event, food, "Рис", { quantity: 2, unit: "kg" });
+    await addItem(owner, event, food, "Колбаса", { quantity: 0.07, unit: "kg" });
+    const res = await generate(event);
+    assert.deepEqual(res.items, [{ name: "Гречка", quantity: "40 г", notes: "Гречка с тушёнкой · в списке уже 50 г" }]);
+    assert.deepEqual(res.meta.alreadyInList, ["Тушёнка", "Колбаса", "Рис"]);
+    // ИИ видит список, чтобы называть продукты так же.
+    assert.match(prompts.at(-1), /ПРОДУКТЫ, КОТОРЫЕ УЖЕ ЕСТЬ В СПИСКЕ ПОКУПОК:\n- гречка\n- Тушёнка\n- Рис\n- Колбаса/);
+
+    // Всё есть — предлагать нечего, но это не ошибка.
+    await addItem(owner, event, food, "Гречка", { quantity: 1, unit: "kg" });
+    const again = await generate(event);
+    assert.deepEqual(again.items, []);
+  });
+
+  test("ИИ не ответил — блюда не из справочника в «не удалось посчитать», остальное считается", async () => {
+    const event = await menuEvent("Сломанный ИИ", ["Гречка с тушёнкой", "Шарлотка"]);
+    const res = await generate(event, { extraInstructions: "СЛОМАЙСЯ" });
+    assert.deepEqual(res.items.map((i) => i.name), ["Гречка", "Тушёнка"]);
+    assert.deepEqual([res.meta.fromDirectory, res.meta.fromAi, res.meta.missing], [["Гречка с тушёнкой"], [], ["Шарлотка"]]);
+  });
+
+  test("без меню — 400", async () => {
+    const event = await createEvent(owner, { title: "Без меню" });
     const res = await owner.post(`${event.url}/ai-shopping-list`, {});
-    assert.equal(res.status, 200, res.text);
-    assert.equal(res.json.meta.foodNormsAvailable, false);
-    assert.match(prompts.at(-1), /в справочнике блюд нет ни одного блюда из меню/);
-    assert.doesNotMatch(prompts.at(-1), /Гречка: 90 г/);
+    assert.equal(res.status, 400);
   });
 });
 
@@ -272,6 +328,24 @@ describe("список покупок на один день", () => {
     assert.deepEqual([third.items, third.ai, third.missing], [[], [], ["Загадочное блюдо"]]);
     const outside = await day(owner, "2027-07-09");
     assert.deepEqual([outside.dishes, outside.items, outside.people], [[], [], 0]);
+  });
+
+  test("«Сгенерировать список» считает по тем же дням: каждое блюдо — на тех, кто на месте", async () => {
+    const res = await owner.post(`${event.url}/ai-shopping-list`, {});
+    assert.equal(res.status, 200, res.text);
+    const qty = Object.fromEntries(res.json.items.map((i) => [i.name.toLowerCase(), i.quantity]));
+    // Гуляш: 6 июля один человек, 7 июля двое — 3 порции.
+    assert.equal(qty["говядина"], "600 г");
+    // Рис: гуляш 3 × 100 г + 1 кг от ИИ для ухи.
+    assert.equal(qty["рис"], "1,3 кг");
+    assert.equal(qty["яйцо"], "4 шт");
+    assert.equal(qty["молоко"], "600 мл");
+    assert.equal(qty["соль"], "по вкусу");
+    assert.deepEqual(res.json.meta.people, { min: 1, max: 2 });
+    assert.deepEqual(res.json.meta.fromAi, ["Уха дневная", "Загадочное блюдо"]);
+    const prompt = prompts.at(-1);
+    assert.match(prompt, /^1\. "Уха дневная" \(2027-07-07, обед\) — 2 чел\.$/m);
+    assert.match(prompt, /^2\. "Загадочное блюдо" \(2027-07-08, обед\) — 2 чел\.$/m);
   });
 });
 

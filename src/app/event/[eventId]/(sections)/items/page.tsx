@@ -24,7 +24,6 @@ export default function ItemsPage() {
   const { user } = useAuth();
   const { event } = useEventDetails();
   const [editing, setEditing] = useState(false);
-  const [scope, setScope] = useState<"mine" | "all">("all");
   const [sheet, setSheet] = useState<{ gear?: Gear } | null>(null);
   const [pricing, setPricing] = useState<Gear | null>(null);
   const [info, setInfo] = useState<Gear | null>(null);
@@ -82,10 +81,6 @@ export default function ItemsPage() {
   }
 
   const me = user.userId;
-  const shown =
-    scope === "mine"
-      ? all.filter((g) => g.bringers.some((b) => b.userId === me) || g.buyerId === me || (g.forEveryone && !g.buy))
-      : all;
 
   // «Куплю» / «Купил» у вещи «купить».
   async function patchGear(g: Gear, changes: Record<string, unknown>) {
@@ -113,21 +108,9 @@ export default function ItemsPage() {
       <SectionHeader
         title={title}
         onEdit={() => setEditing(true)}
-        aside={
-          <Segmented
-            size="sm"
-            label={t("items.scope", lang)}
-            value={scope}
-            onChange={setScope}
-            options={[
-              { value: "mine", label: t("items.mine", lang) },
-              { value: "all", label: t("items.all", lang) },
-            ]}
-          />
-        }
       />
       {!pricing && actions.error && <ErrorText>{actions.error}</ErrorText>}
-      {byCategory(shown).map((group) => (
+      {byCategory(all).map((group) => (
         <div key={group.category}>
           <GroupLabel>{categoryLabel(group.category)}</GroupLabel>
           <Card>
@@ -152,9 +135,7 @@ export default function ItemsPage() {
           </Card>
         </div>
       ))}
-      {shown.length === 0 && (
-        <EmptyCard>{scope === "mine" ? t("items.emptyMine", lang) : t("items.empty", lang)}</EmptyCard>
-      )}
+      {all.length === 0 && <EmptyCard>{t("items.empty", lang)}</EmptyCard>}
       {info && (
         <GearInfo
           gear={all.find((g) => g.id === info.id) ?? info}

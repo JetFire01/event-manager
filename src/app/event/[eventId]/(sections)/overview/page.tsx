@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRef } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useEventDetails, useMoney } from "@/components/event/EventContext";
 import { OverviewAccess } from "@/components/event/OverviewAccess";
@@ -20,6 +21,7 @@ export default function OverviewPage() {
   const { user } = useAuth();
   const { event, refresh } = useEventDetails();
   const actions = useItemActions();
+  const sending = useRef(false);
   if (!event || !user) return <SectionTitle lang={lang} />;
 
   const data = buildOverview(event, user.userId);
@@ -65,7 +67,19 @@ export default function OverviewPage() {
           </div>
         </section>
       )}
-      {data && <MyGroups data={data} lang={lang} />}
+      {data && (
+        <MyGroups
+          data={data}
+          lang={lang}
+          onSent={async (toUserId, amount) => {
+            // Двойное нажатие не должно отметить перевод дважды.
+            if (sending.current) return;
+            sending.current = true;
+            await actions.run(() => eventApi.addTransfer(event.id, toUserId, amount));
+            sending.current = false;
+          }}
+        />
+      )}
     </>
   );
 }
@@ -168,15 +182,40 @@ const seats = (s: { taken: number; total: number }, lang: Lang) =>
 
 const joined = (...parts: string[]) => parts.filter(Boolean).join(" · ");
 
-// Перевод из плана «кто кому» со статусом, как в «Деньгах»: «ждём» или «✓ переведено».
+// Перевод из плана «кто кому» со статусом, как в «Деньгах»: «ждём» или «✓ переведено»;
+// если перевожу я — вместо «ждём» кнопка «Перевёл».
 // Сумма — серая, у правого края, как в остальных строках; статус — колонкой слева от неё.
-function TransferRow({ label, amount, sent, lang }: { label: string; amount: number; sent: boolean; lang: Lang }) {
+function TransferRow({
+  label,
+  amount,
+  sent,
+  lang,
+  onSent,
+}: {
+  label: string;
+  amount: number;
+  sent: boolean;
+  lang: Lang;
+  onSent?: () => void;
+}) {
   const fmt = useMoney();
   return (
     <Row label={label}>
       <span className="flex items-center justify-end gap-3 sm:gap-4">
         <span className={`flex-none w-[6.5rem] whitespace-nowrap text-left text-[13px] font-semibold ${sent ? "text-positive" : "text-notice"}`}>
-          {sent ? `✓ ${t("money.sent", lang)}` : t("money.waitingOne", lang)}
+          {sent ? (
+            `✓ ${t("money.sent", lang)}`
+          ) : onSent ? (
+            <button
+              type="button"
+              onClick={onSent}
+              className="px-3.5 py-1 rounded-full bg-accent-soft text-accent text-[13px] font-semibold"
+            >
+              {t("overview.iSent", lang)}
+            </button>
+          ) : (
+            t("money.waitingOne", lang)
+          )}
         </span>
         <span className="flex-none min-w-[5.5rem] sm:min-w-[7rem] whitespace-nowrap tabular-nums">{fmt(amount)}</span>
       </span>
@@ -184,7 +223,15 @@ function TransferRow({ label, amount, sent, lang }: { label: string; amount: num
   );
 }
 
-function MyGroups({ data, lang }: { data: OverviewData; lang: Lang }) {
+function MyGroups({
+  data,
+  lang,
+  onSent,
+}: {
+  data: OverviewData;
+  lang: Lang;
+  onSent: (toUserId: string, amount: number) => void;
+}) {
   const fmt = useMoney();
   const date = (d: string) => (d ? formatDateRange(d, d, lang) : "");
   const { ride, tent, money } = data;
@@ -260,6 +307,7 @@ function MyGroups({ data, lang }: { data: OverviewData; lang: Lang }) {
               amount={d.amount}
               sent={d.sent}
               lang={lang}
+              onSent={() => onSent(d.toUserId, d.amount)}
             />
           ))}
           {money.owedToMe.map((d, i) => (

@@ -6,7 +6,9 @@ import { Badge } from "@/components/ui/Badge";
 import { useLang, t, serverError } from "@/lib/i18n";
 import { purchaseQuantityData } from "@/lib/quantity";
 
-// Окно «ИИ-список покупок»: предлагает список по меню, после одобрения добавляет его в «Еду».
+// Окно «ИИ-список покупок»: предлагает, что докупить по меню (расчёт — src/lib/trip-shopping.ts),
+// после одобрения добавляет строки в «Общий список покупок». Показывает, какие блюда посчитаны
+// по справочнику, какие подобрал ИИ и что уже есть в списке.
 interface AIShoppingItem {
   name: string;
   quantity: string;
@@ -14,10 +16,22 @@ interface AIShoppingItem {
 }
 
 interface AIShoppingMeta {
-  numAttending: number;
   menuItemsCount: number;
-  foodNormsAvailable: boolean;
+  people: { min: number; max: number } | null; // сколько людей на месте в дни блюд
+  fromDirectory: string[];
+  fromAi: string[];
+  missing: string[]; // нет в справочнике, и ИИ не ответил
+  alreadyInList: string[];
   pastCommentsConsidered: number;
+}
+
+function MetaLine({ label, names, tone = "" }: { label: string; names: string[]; tone?: string }) {
+  if (!names.length) return null;
+  return (
+    <p className="text-sm text-text-primary">
+      <span className={`font-medium ${tone}`}>{label}:</span> {names.join(", ")}
+    </p>
+  );
 }
 
 export function AIShoppingListModal({
@@ -170,23 +184,28 @@ export function AIShoppingListModal({
           </button>
         </div>
         <div className="p-5 space-y-4">
-          {meta && (
-            <div className="flex flex-wrap gap-2 text-xs">
-              <Badge variant="accent">
-                {t("ai.metaAttending", lang)}: {meta.numAttending}
-              </Badge>
-              <Badge variant="default">
-                {t("ai.metaMenu", lang)}: {meta.menuItemsCount}
-              </Badge>
-              <Badge variant={meta.foodNormsAvailable ? "success" : "default"}>
-                {t("ai.metaNorms", lang)}:{" "}
-                {meta.foodNormsAvailable
-                  ? t("ai.metaNormsYes", lang)
-                  : t("ai.metaNormsNo", lang)}
-              </Badge>
-              <Badge variant={meta.pastCommentsConsidered > 0 ? "warning" : "default"}>
-                {t("ai.metaPastComments", lang)}: {meta.pastCommentsConsidered}
-              </Badge>
+          {meta && !loading && (
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap gap-2 text-xs">
+                {meta.people && (
+                  <Badge variant="accent">
+                    {t("ai.metaPeople", lang)}:{" "}
+                    {meta.people.min === meta.people.max ? meta.people.min : `${meta.people.min}–${meta.people.max}`}
+                  </Badge>
+                )}
+                <Badge variant="default">
+                  {t("ai.metaMenu", lang)}: {meta.menuItemsCount}
+                </Badge>
+                {meta.fromAi.length > 0 && (
+                  <Badge variant={meta.pastCommentsConsidered > 0 ? "warning" : "default"}>
+                    {t("ai.metaPastComments", lang)}: {meta.pastCommentsConsidered}
+                  </Badge>
+                )}
+              </div>
+              <MetaLine label={t("ai.metaFromDirectory", lang)} names={meta.fromDirectory} tone="text-positive" />
+              <MetaLine label={t("ai.metaFromAi", lang)} names={meta.fromAi} tone="text-accent" />
+              <MetaLine label={t("ai.metaMissing", lang)} names={meta.missing} tone="text-destructive" />
+              <MetaLine label={t("ai.metaInList", lang)} names={meta.alreadyInList} tone="text-text-secondary" />
             </div>
           )}
 
@@ -203,8 +222,10 @@ export function AIShoppingListModal({
             </p>
           )}
 
-          {!loading && items.length === 0 && !error && (
-            <p className="text-sm text-text-tertiary">{t("ai.empty", lang)}</p>
+          {!loading && items.length === 0 && !error && meta && (
+            <p className="text-sm text-text-tertiary">
+              {meta.alreadyInList.length ? t("ai.allInList", lang) : t("ai.empty", lang)}
+            </p>
           )}
 
           {!loading && items.length > 0 && (
@@ -225,7 +246,7 @@ export function AIShoppingListModal({
                   <thead>
                     <tr className="text-left text-xs uppercase tracking-wide text-text-secondary border-b border-border">
                       <th className="py-2 pr-2 w-2/5">{t("ai.colName", lang)}</th>
-                      <th className="py-2 pr-2 w-1/5">{t("ai.colQty", lang)}</th>
+                      <th className="py-2 pr-2 w-1/5 min-w-[5.5rem]">{t("ai.colQty", lang)}</th>
                       <th className="py-2 pr-2 w-2/5">{t("ai.colNotes", lang)}</th>
                       <th className="py-2 w-8"></th>
                     </tr>
@@ -278,6 +299,8 @@ export function AIShoppingListModal({
             </>
           )}
 
+          {/* Пожелания читает только ИИ — нужны, если есть блюда не из справочника. */}
+          {(!meta || meta.fromAi.length > 0 || meta.missing.length > 0) && (
           <div className="space-y-1">
             <label className="text-xs text-text-secondary">
               {t("ai.extraHintLabel", lang)}
@@ -289,6 +312,7 @@ export function AIShoppingListModal({
               className="w-full px-3 py-1.5 bg-surface-card border border-border rounded-[var(--radius-apple)] text-sm focus:outline-none focus:ring-2 focus:ring-accent/50"
             />
           </div>
+          )}
 
           {savedNotice && (
             <p className="text-sm text-success bg-success/10 px-3 py-2 rounded-[var(--radius-apple)]">

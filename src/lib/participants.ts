@@ -35,20 +35,16 @@ export async function removeParticipant(eventId: string, userId: string): Promis
   const isPayer = (id: unknown, name: unknown) =>
     typeof id === "string" && id ? id === userId : typeof name === "string" && !!name && name === nickname;
 
-  const [items, purchases, transfers] = await Promise.all([
+  const [items, transfers] = await Promise.all([
     prisma.blockItem.findMany({ where: { block: { eventId } }, select: { name: true, data: true } }),
-    prisma.purchase.findMany({ where: { eventId, buyerId: userId }, select: { item: true } }),
     prisma.transfer.count({ where: { eventId, OR: [{ fromUserId: userId }, { toUserId: userId }] } }),
   ]);
-  const paid = [
-    ...items
-      .filter(({ data }) => {
-        const d = parse(data);
-        return isPayer(d.buyerUserId, d.buyerName) || isPayer(d.fuelBuyerUserId, d.fuelBuyerName);
-      })
-      .map((i) => i.name),
-    ...purchases.map((p) => p.item),
-  ];
+  const paid = items
+    .filter(({ data }) => {
+      const d = parse(data);
+      return isPayer(d.buyerUserId, d.buyerName) || isPayer(d.fuelBuyerUserId, d.fuelBuyerName);
+    })
+    .map((i) => i.name);
   if (paid.length || transfers) return { ok: false, reason: "paid", items: paid };
 
   await prisma.$transaction([

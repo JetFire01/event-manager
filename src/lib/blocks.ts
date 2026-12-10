@@ -158,10 +158,6 @@ export const EVENT_SECTION_BLOCKS: BlockType[] = [
   "afterparty",
 ];
 
-export function getBlockConfig(type: string): BlockTypeConfig | undefined {
-  return BLOCK_TYPES[type as BlockType];
-}
-
 export type Meal = "breakfast" | "lunch" | "dinner";
 
 const ALL_MEALS: Meal[] = ["breakfast", "lunch", "dinner"];

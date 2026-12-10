@@ -44,12 +44,6 @@ export async function GET(
           surveyResponses: true,
         },
       },
-      purchases: {
-        include: {
-          buyer: { select: { id: true, nickname: true } },
-        },
-        orderBy: { createdAt: "desc" },
-      },
       invites: { select: { telegramUsername: true }, orderBy: { createdAt: "asc" } },
       transfers: {
         select: { id: true, fromUserId: true, toUserId: true, amount: true },
