@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { before, describe, test } from "node:test";
 import { createBrowser } from "./browser.mjs";
+import { createClient } from "@libsql/client";
 import { addBlock, addItem, createApp, createEvent, people, sleep, waitFor } from "./helpers.mjs";
 
 const app = await createApp();
@@ -682,7 +683,7 @@ describe("ответы после опросника", () => {
           { place: "Берлин", startDate: "2027-05-03", startTime: "18:00", endDate: "2027-05-05", endTime: "" },
         ],
       });
-      await s.waitForText("1 · 2–3 мая", "0 · сб, 1 мая, 4–5 мая");
+      await s.waitForText("1 человек · 2–3 мая", "0 человек · сб, 1 мая, 4–5 мая");
       await s.click('[aria-label="3: 1"]');
       await s.waitForText("Берлин с 18:00");
       await s.click('[aria-label="1: 0"]');
@@ -1216,8 +1217,10 @@ describe("страница тусовки", () => {
     const code = `${event.code.slice(0, 3)} ${event.code.slice(3)}`;
     await withScreen({ client: gosha }, async (s) => {
       await s.open(`${event.page}/overview`);
-      await s.waitForText("Номер тусовки", code);
-      assert.ok(await s.has("Скопировать"));
+      await s.waitForText("Номер тусовки", code, "Скопировать ссылку");
+      // У номера кнопки «Скопировать» нет, самой ссылки на странице — тоже.
+      assert.ok(!(await s.has("Скопировать")));
+      assert.equal(await s.sees("t.me/"), false);
       assert.ok(!(await s.has("С паролем")));
       assert.ok(!(await s.has("Сохранить")));
     });
@@ -1317,17 +1320,100 @@ describe("страница тусовки", () => {
       await s.waitForText("Скопировать ссылку");
       assert.equal(await s.sees("Одно нажатие в Telegram"), false);
       assert.equal(await s.sees("Общий чат"), false);
-      // Кнопка — слева от «Скопировать ссылку», в той же строке.
+      // ⓘ — справа от «Скопировать ссылку», в той же строке; кнопка — сразу под номером,
+      // подписи «Ссылка-приглашение» на странице нет (она — заголовок окна).
       const info = await s.rect('button[aria-label="Подробнее"]');
       const copy = await s.rect(s.control("Скопировать ссылку"));
-      assert.ok(info.right <= copy.left && info.top < copy.bottom && copy.top < info.bottom, JSON.stringify({ info, copy }));
+      const number = await s.rect(s.label(`${event.code.slice(0, 3)} ${event.code.slice(3)}`));
+      assert.ok(copy.right <= info.left && info.top < copy.bottom && copy.top < info.bottom, JSON.stringify({ info, copy }));
+      assert.ok(Math.abs(copy.left - number.left) < 2 && copy.top >= number.bottom, JSON.stringify({ number, copy }));
+      assert.equal(await s.sees("Ссылка-приглашение"), false);
       await s.click('button[aria-label="Подробнее"]');
       await s.waitForText(
+        "Ссылка-приглашение",
         "Одно нажатие в Telegram, и друг в тусовке. Без SMS и регистрации",
         `Общий чат: добавьте @test_bot в чат компании и отправьте там /link ${event.code}`
       );
       await s.press("Закрыть");
       await s.waitForNoText("Одно нажатие в Telegram");
+    });
+  });
+
+  test("верх «Обзора»: «Приглашение» и «Настройки» рядом, «Про меня» — отдельной карточкой", async () => {
+    // Аню зовём по @username, а не по номеру: её лимит присоединений почти выбран.
+    const created = await createEvent(owner, { title: "Две карточки" });
+    assert.equal((await owner.post(`${created.url}/invites`, { username: "anna_test" })).status, 200);
+    await visited(created, owner, anna);
+    const event = { ...created, page: `/event/${created.id}` };
+    const card = (name) => s.rect(`[data-card=${name}]`);
+    let s;
+    for (const phone of [false, true]) {
+      await withScreen({ client: owner, phone }, async (screen) => {
+        s = screen;
+        await s.open(`${event.page}/overview`);
+        await s.waitForText("Скопировать ссылку", "Валюта", "Доступ", "Ты едешь");
+        const [invite, settings, me] = [await card("invite"), await card("settings"), await card("me")];
+        if (phone) {
+          // Узкий экран: друг под другом, приглашение сверху.
+          assert.ok(invite.bottom <= settings.top && settings.bottom <= me.top, JSON.stringify({ invite, settings, me }));
+          assert.equal(invite.left, settings.left);
+        } else {
+          // Рядом, одной высоты, «Про меня» — под ними во всю ширину.
+          assert.ok(invite.right <= settings.left && invite.top === settings.top, JSON.stringify({ invite, settings }));
+          assert.equal(invite.bottom, settings.bottom);
+          assert.ok(me.top >= invite.bottom && me.left === invite.left && me.right === settings.right, JSON.stringify(me));
+        }
+        // Валюта — первой строкой, под ней доступ, «Сохранить» — ниже доступа, справа.
+        const currency = await s.rect(s.label("Валюта"));
+        const access = await s.rect(s.label("Доступ"));
+        const save = await s.rect(s.control("Сохранить"));
+        assert.ok(currency.bottom <= access.top && access.bottom <= save.top, JSON.stringify({ currency, access, save }));
+        assert.ok(settings.right - save.right < 24, JSON.stringify({ settings, save }));
+      });
+    }
+
+    await withScreen({ client: owner }, async (screen) => {
+      s = screen;
+      await s.open(`${event.page}/overview`);
+      await s.waitForText("Доступ");
+      assert.equal(await s.page.$eval(s.control("Сохранить"), (b) => b.disabled), true);
+      await s.press("С паролем");
+      await s.fill(s.hinted("Пароль"), "сосна");
+      const field = await s.rect(s.hinted("Пароль"));
+      const save = await s.rect(s.control("Сохранить"));
+      const settings = await card("settings");
+      assert.ok(field.bottom <= save.top && settings.right - field.right < 24, JSON.stringify({ field, save }));
+      await waitFor("«Сохранить» активна", async () =>
+        !(await s.page.$eval(s.control("Сохранить"), (b) => b.disabled))
+      );
+      await s.press("Сохранить");
+      await s.waitForText("Сохранено");
+      const status = await s.rect(s.label("Сохранено"));
+      assert.ok(status.top >= (await s.rect(s.control("Сохранить"))).bottom, JSON.stringify(status));
+    });
+
+    // Участник: только «Приглашение», во всю ширину.
+    await withScreen({ client: anna }, async (screen) => {
+      s = screen;
+      await s.open(`${event.page}/overview`);
+      await s.waitForText("Скопировать ссылку", "Ждём твой ответ");
+      assert.equal(await s.page.$("[data-card=settings]"), null);
+      const [invite, me] = [await card("invite"), await card("me")];
+      assert.ok(invite.left === me.left && invite.right === me.right, JSON.stringify({ invite, me }));
+    });
+
+    // Архив: строки «Валюта» нет, доступ остаётся.
+    const db = createClient({ url: `file:${app.dbPath}` });
+    try {
+      await db.execute({ sql: `UPDATE "Event" SET archivedAt = ? WHERE id = ?`, args: [new Date().toISOString(), event.id] });
+    } finally {
+      db.close();
+    }
+    await withScreen({ client: owner }, async (screen) => {
+      s = screen;
+      await s.open(`${event.page}/overview`);
+      await s.waitForText("Доступ", "Скопировать ссылку");
+      assert.equal(await s.sees("Валюта"), false);
     });
   });
 

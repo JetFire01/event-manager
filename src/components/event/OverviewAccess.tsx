@@ -14,8 +14,9 @@ interface BotInfo {
   chatLinked: boolean;
 }
 
-// Номер тусовки и ссылка-приглашение через бота (ⓘ рядом — как работает ссылка и как
-// подключить бота к общему чату) и (только организатору) настройка доступа и валюта.
+// Верх «Обзора»: карточка «Приглашение» — номер тусовки и «Скопировать ссылку» на
+// приглашение через бота (ⓘ справа — как работает ссылка и как подключить бота к общему
+// чату); рядом (только организатору) карточка настроек — валюта и доступ.
 export function OverviewAccess({
   eventId,
   code,
@@ -35,7 +36,7 @@ export function OverviewAccess({
 }) {
   const { lang } = useLang();
   const current: AccessMode = hasPassword ? "password" : "open";
-  const [copied, setCopied] = useState<"code" | "link" | null>(null);
+  const [copied, setCopied] = useState(false);
   const [info, setInfo] = useState(false);
   const [bot, setBot] = useState<BotInfo | null>(null);
   const [mode, setMode] = useState<AccessMode>(current);
@@ -78,10 +79,10 @@ export function OverviewAccess({
     };
   }, [eventId, botVersion]);
 
-  async function copy(what: "code" | "link", text: string | null | undefined) {
-    if (!text || !(await copyText(text))) return;
-    setCopied(what);
-    setTimeout(() => setCopied(null), 1500);
+  async function copyLink(text: string) {
+    if (!(await copyText(text))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
   }
 
   async function save() {
@@ -106,37 +107,29 @@ export function OverviewAccess({
     }
   }
 
+  const card = "bg-surface-card rounded-2xl shadow-apple";
   return (
-    <div>
-      <div className="text-[13px] text-text-secondary">{t("access.code", lang)}</div>
-      <div className="mt-0.5 flex flex-wrap items-center gap-3">
-        <span className="text-[34px] font-bold tracking-[0.04em] tabular-nums text-accent select-all">
+    <div className={`grid gap-3 ${canEdit ? "sm:grid-cols-2" : ""}`}>
+      <section className={`${card} p-5`} data-card="invite">
+        <div className="text-[13px] text-text-secondary">{t("access.code", lang)}</div>
+        <div className="mt-0.5 text-[34px] leading-10 font-bold tracking-[0.04em] tabular-nums text-accent select-all">
           {code ? `${code.slice(0, 3)} ${code.slice(3)}` : "—"}
-        </span>
-        {code && (
-          <button
-            type="button"
-            onClick={() => copy("code", code)}
-            className="h-[30px] px-3.5 rounded-full bg-accent-soft text-accent text-sm font-semibold"
-          >
-            {copied === "code" ? t("access.copied", lang) : t("access.copy", lang)}
-          </button>
-        )}
-      </div>
-
-      {bot?.inviteUrl && (
-        <div className="mt-3">
-          <div className="text-[13px] text-text-secondary">{t("access.inviteLink", lang)}</div>
-          <div className="mt-0.5 flex items-center gap-3">
-            <span className="min-w-0 flex-1 truncate text-[15px] text-text-primary select-all">
-              {bot.inviteUrl.replace(/^https:\/\//, "")}
-            </span>
+        </div>
+        {bot?.inviteUrl && (
+          <div className="mt-3 flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => copyLink(bot.inviteUrl!)}
+              className="shrink-0 h-[34px] px-4 rounded-full bg-accent-soft text-accent text-sm font-semibold"
+            >
+              {copied ? t("access.copied", lang) : t("access.copyLink", lang)}
+            </button>
             <button
               type="button"
               onClick={() => setInfo(true)}
               aria-label={t("access.inviteInfo", lang)}
               title={t("access.inviteInfo", lang)}
-              className="shrink-0 -mr-1 size-[30px] flex items-center justify-center text-accent hover:opacity-70 transition-opacity"
+              className="shrink-0 size-[30px] -ml-[3px] flex items-center justify-center text-accent hover:opacity-70 transition-opacity"
             >
               <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden>
                 <circle cx="11" cy="11" r="9.75" fill="none" stroke="currentColor" strokeWidth="1.5" />
@@ -144,16 +137,9 @@ export function OverviewAccess({
                 <path d="M11 10v6.25" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
               </svg>
             </button>
-            <button
-              type="button"
-              onClick={() => copy("link", bot.inviteUrl)}
-              className="shrink-0 h-[30px] px-3.5 rounded-full bg-accent-soft text-accent text-sm font-semibold"
-            >
-              {copied === "link" ? t("access.copied", lang) : t("access.copyLink", lang)}
-            </button>
           </div>
-        </div>
-      )}
+        )}
+      </section>
       {info && bot && (
         <Sheet title={t("access.inviteLink", lang)} cancelLabel={t("access.close", lang)} onClose={() => setInfo(false)}>
           <SheetGroup>
@@ -172,8 +158,21 @@ export function OverviewAccess({
       )}
 
       {canEdit && (
-        <>
-          <div className="mt-3.5 flex flex-wrap items-center gap-3">
+        // Настройки как в iOS: подпись слева, переключатель справа, между строками линия.
+        <section className={`${card} px-5 pt-2 pb-5 flex flex-col`} data-card="settings">
+          {!archived && (
+            <div className="py-3 flex items-center justify-between gap-3 border-b border-border-light">
+              <span className="text-[15px] text-text-primary">{t("currency.title", lang)}</span>
+              <Segmented
+                size="sm"
+                label={t("currency.title", lang)}
+                value={pickedCurrency ?? currency}
+                onChange={changeCurrency}
+                options={CURRENCIES.map((c) => ({ value: c, label: c }))}
+              />
+            </div>
+          )}
+          <div className={`pt-3 flex flex-wrap items-center justify-between gap-3`}>
             <span className="text-[15px] text-text-primary">{t("access.title", lang)}</span>
             <Segmented
               size="sm"
@@ -188,17 +187,9 @@ export function OverviewAccess({
                 { value: "password", label: t("access.withPassword", lang) },
               ]}
             />
-            <button
-              type="button"
-              onClick={save}
-              disabled={!changed}
-              className="ml-auto h-[30px] px-4 rounded-full bg-accent text-white text-sm font-semibold disabled:opacity-40"
-            >
-              {t("access.save", lang)}
-            </button>
           </div>
           {mode === "password" && (
-            <div className="mt-3">
+            <div className="pt-3">
               <input
                 type="text"
                 value={password}
@@ -212,24 +203,22 @@ export function OverviewAccess({
               <p className="mt-1 text-xs text-text-secondary">{t("access.passwordHint", lang)}</p>
             </div>
           )}
-          {!archived && (
-            <div className="mt-3 flex items-center gap-3">
-              <span className="text-[15px] text-text-primary">{t("currency.title", lang)}</span>
-              <Segmented
-                size="sm"
-                label={t("currency.title", lang)}
-                value={pickedCurrency ?? currency}
-                onChange={changeCurrency}
-                options={CURRENCIES.map((c) => ({ value: c, label: c }))}
-              />
-            </div>
-          )}
+          <div className="pt-2.5 flex justify-end">
+            <button
+              type="button"
+              onClick={save}
+              disabled={!changed}
+              className="h-[34px] px-[18px] rounded-full bg-accent text-white text-sm font-semibold disabled:opacity-40"
+            >
+              {t("access.save", lang)}
+            </button>
+          </div>
           {status && (
-            <p className={`mt-2 text-[13px] ${status.ok ? "text-text-secondary" : "text-destructive"}`}>
+            <p className={`mt-2 text-right text-[13px] ${status.ok ? "text-text-secondary" : "text-destructive"}`}>
               {status.text}
             </p>
           )}
-        </>
+        </section>
       )}
     </div>
   );

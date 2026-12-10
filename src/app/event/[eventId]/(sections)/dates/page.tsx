@@ -100,7 +100,8 @@ function DatesView({
   const extreme = (n: number) => {
     const dates = presence.days.filter((d) => d.present.length === n).map((d) => d.date);
     const runs = dateRuns(dates, (d) => addDays(d, 1));
-    return `${n} · ${runs.map(([a, b]) => (a === b ? short(a) : formatDateRange(a, b, lang))).join(", ")}`;
+    const people = plural(n, lang, ["человек", "человека", "человек"], ["person", "people"]);
+    return `${people} · ${runs.map(([a, b]) => (a === b ? short(a) : formatDateRange(a, b, lang))).join(", ")}`;
   };
   const here = placesOn(places, day.date, presence)
     .map((p) =>

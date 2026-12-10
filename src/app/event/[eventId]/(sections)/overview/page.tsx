@@ -28,46 +28,43 @@ export default function OverviewPage() {
   return (
     <>
       <SectionTitle lang={lang} />
-      <section className="bg-surface-card rounded-2xl shadow-apple p-5">
-        <OverviewAccess
-          eventId={event.id}
-          code={event.code}
-          hasPassword={event.hasPassword}
-          currency={currencyOf(event.currency)}
-          canEdit={user.userId === event.createdBy}
-          archived={!!event.archivedAt}
-          onChanged={refresh}
-        />
-        {data && (
-          <>
-            <div className="my-[18px] border-t border-border-light" />
-            <AboutMe
-              data={data}
-              lang={lang}
-              nickname={user.nickname}
-              username={user.telegramUsername ?? undefined}
-              onAttending={
-                event.archivedAt ? undefined : (v) => actions.run(() => eventApi.setAttending(event.id, v))
-              }
-            />
-            {actions.error && <ErrorText>{actions.error}</ErrorText>}
-            <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <Tile href={href("transport")} label={t("overview.tile.transport", lang)}>
-                {data.ride?.name || (data.selfTravel ? t("overview.selfTravel", lang) : "—")}
-              </Tile>
-              <Tile href={href("lodging")} label={t("overview.tile.lodging", lang)}>
-                {data.tent?.name || "—"}
-              </Tile>
-              <Tile href={href("items")} label={t("overview.tile.items", lang)}>
-                {data.bring.length
-                  ? plural(data.bring.length, lang, ["вещь", "вещи", "вещей"], ["item", "items"])
-                  : "—"}
-              </Tile>
-              <BalanceTile href={href("money")} balance={data.money?.balance} lang={lang} />
-            </div>
-          </>
-        )}
-      </section>
+      <OverviewAccess
+        eventId={event.id}
+        code={event.code}
+        hasPassword={event.hasPassword}
+        currency={currencyOf(event.currency)}
+        canEdit={user.userId === event.createdBy}
+        archived={!!event.archivedAt}
+        onChanged={refresh}
+      />
+      {data && (
+        <section className="bg-surface-card rounded-2xl shadow-apple p-5" data-card="me">
+          <AboutMe
+            data={data}
+            lang={lang}
+            nickname={user.nickname}
+            username={user.telegramUsername ?? undefined}
+            onAttending={
+              event.archivedAt ? undefined : (v) => actions.run(() => eventApi.setAttending(event.id, v))
+            }
+          />
+          {actions.error && <ErrorText>{actions.error}</ErrorText>}
+          <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <Tile href={href("transport")} label={t("overview.tile.transport", lang)}>
+              {data.ride?.name || (data.selfTravel ? t("overview.selfTravel", lang) : "—")}
+            </Tile>
+            <Tile href={href("lodging")} label={t("overview.tile.lodging", lang)}>
+              {data.tent?.name || "—"}
+            </Tile>
+            <Tile href={href("items")} label={t("overview.tile.items", lang)}>
+              {data.bring.length
+                ? plural(data.bring.length, lang, ["вещь", "вещи", "вещей"], ["item", "items"])
+                : "—"}
+            </Tile>
+            <BalanceTile href={href("money")} balance={data.money?.balance} lang={lang} />
+          </div>
+        </section>
+      )}
       {data && <MyGroups data={data} lang={lang} />}
     </>
   );
