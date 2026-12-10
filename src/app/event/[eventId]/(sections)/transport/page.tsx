@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { EventParticipant, useEventDetails, useMoney, useCurrency } from "@/components/event/EventContext";
 import {
+  ActionRow,
   EditRow,
   EmptyCard,
   ErrorText,
@@ -273,19 +274,6 @@ export default function TransportPage() {
         </Group>
       )}
     </>
-  );
-}
-
-// Строка с кнопкой справа: название, подпись (кто едет) и «Поеду / Не поеду».
-function ActionRow({ label, sub, children }: { label: string; sub?: string; children?: React.ReactNode }) {
-  return (
-    <div className="ml-5 pr-5 py-2.5 flex items-center justify-between gap-4 border-t border-border-light first:border-t-0">
-      <span className="min-w-0">
-        <span className="block text-[15px] text-text-primary break-words">{label}</span>
-        {sub && <span className="block text-[13px] text-text-secondary break-words">{sub}</span>}
-      </span>
-      {children}
-    </div>
   );
 }
 

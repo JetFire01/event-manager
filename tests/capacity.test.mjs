@@ -30,11 +30,11 @@ async function claimsOf(itemId) {
   return blocks.flatMap((b) => b.items).find((i) => i.id === itemId).claims;
 }
 
-// В каждую сторону можно ехать только в одном транспорте, поэтому после каждого теста
-// все высаживаются (организатор может снять любую заявку).
+// В каждую сторону можно ехать только в одном транспорте и жить в одном ночлеге за ночь,
+// поэтому после каждого теста все высаживаются и выселяются (организатор может снять любую заявку).
 async function leaveTransport() {
   const { blocks } = (await owner.get(event.url)).json;
-  for (const item of blocks.find((b) => b.id === transport).items) {
+  for (const item of blocks.filter((b) => b.id === transport || b.id === tents).flatMap((b) => b.items)) {
     for (const c of item.claims) await owner.del(`${event.url}/claims?claimId=${c.id}`);
   }
 }
@@ -57,6 +57,7 @@ test("последнее место в машине достаётся одно�
 test("последнее место в палатке достаётся одному", async () => {
   for (let i = 0; i < 10; i++) {
     await race(await addItem(owner, event, tents, "Палатка", { totalSeats: 1 }), "book_spot");
+    await leaveTransport();
   }
 });
 
@@ -93,6 +94,43 @@ test("по умолчанию палатка на двоих", async () => {
   const statuses = [];
   for (const user of users) statuses.push((await claim(user, id, "book_spot")).status);
   assert.deepEqual(statuses, [200, 200, 409]);
+});
+
+test("ночлег — один на каждую ночь", async () => {
+  const [, anna] = users;
+  const lodging = (name, checkInDate, checkOutDate) =>
+    addItem(owner, event, tents, name, { kind: "hotel", totalSeats: 4, checkInDate, checkOutDate });
+  const paris = await lodging("Париж", "2027-07-06", "2027-07-08");
+  const berlin = await lodging("Берлин", "2027-07-08", "2027-07-10");
+  const rome = await lodging("Рим", "2027-07-07", "2027-07-09");
+  const tent = await addItem(owner, event, tents, "Палатка", { totalSeats: 4 });
+  const late = await lodging("Хостел", "2027-07-10", "");
+
+  const first = await claim(anna, paris, "book_spot");
+  assert.equal(first.status, 200);
+  // Выселение из Парижа 8-го, заселение в Берлин 8-го — ночи не пересекаются.
+  assert.equal((await claim(anna, berlin, "book_spot")).status, 200);
+  // Рим захватывает ночи и Парижа, и Берлина.
+  const r = await claim(anna, rome, "book_spot");
+  assert.equal(r.status, 409);
+  assert.match(r.json.error, /В эти ночи вы уже живёте: «(Париж|Берлин)». Чтобы переселиться, сначала нажмите там «Не живу»/);
+  // Палатка без дат — на все ночи.
+  assert.equal((await claim(anna, tent, "book_spot")).status, 409);
+  // Без даты выселения — с 10-го и до конца: с Берлином (до 10-го) не пересекается.
+  assert.equal((await claim(anna, late, "book_spot")).status, 200);
+  // Повторная запись в свой же ночлег — не ошибка.
+  assert.equal((await claim(anna, paris, "book_spot")).status, 200);
+  // У других людей свой выбор.
+  assert.equal((await claim(owner, rome, "book_spot")).status, 200);
+  // Транспорт ночлегу не мешает.
+  assert.equal((await claim(anna, await car(2), "book_seat")).status, 200);
+
+  // Отказалась от Парижа — Рим всё ещё пересекается с Берлином; отказалась и от него — можно.
+  await anna.del(`${event.url}/claims?claimId=${first.json.id}`);
+  assert.equal((await claim(anna, rome, "book_spot")).status, 409);
+  const [inBerlin] = await claimsOf(berlin); // там живёт только Аня
+  await anna.del(`${event.url}/claims?claimId=${inBerlin.id}`);
+  assert.equal((await claim(anna, rome, "book_spot")).status, 200);
 });
 
 test("автобус без ограничения мест", async () => {

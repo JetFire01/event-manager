@@ -1,8 +1,10 @@
 "use client";
 
 import { Fragment, useState } from "react";
+import { useAuth } from "@/hooks/useAuth";
 import { EventParticipant, useCurrency, useEventDetails, useMoney } from "@/components/event/EventContext";
 import {
+  ActionRow,
   Card,
   EditRow,
   EmptyCard,
@@ -25,7 +27,8 @@ import { Sheet, SheetGroup } from "@/components/ui/Sheet";
 import { plural, t, useLang, type TranslationKey } from "@/lib/i18n";
 import { formatDateRange } from "@/lib/overview";
 import { addDays } from "@/lib/presence";
-import { buildLodging, LODGING_KINDS, LodgingKind, lodgingKind, Night, Tent, tents } from "@/lib/lodging";
+import { buildLodging, LODGING_KINDS, LodgingKind, lodgingKind, Night, stayOf, staysOverlap, Tent, tents } from "@/lib/lodging";
+import { eventApi } from "@/lib/event-api";
 import { compact, numText, payerId, payerName, str, toNumber, withPayer } from "@/lib/items";
 
 type Lang = "ru" | "en";
@@ -52,6 +55,7 @@ export default function LodgingPage() {
   const { lang } = useLang();
   const { event } = useEventDetails();
   const fmt = useMoney();
+  const { user } = useAuth();
   const [editing, setEditing] = useState(false);
   const [period, setPeriod] = useState("");
   const [sheet, setSheet] = useState<{ tent?: Tent; preset?: Preset } | null>(null);
@@ -145,6 +149,38 @@ export default function LodgingPage() {
   const shown = selected ? view.tents.filter((x) => x.period === selected) : view.tents;
   // Для подсказки «не хватает» — ночь, где не хватает больше всего мест.
   const worst = view.short.reduce<Night | null>((w, n) => (!w || n.people - n.spots > w.people - w.spots ? n : w), null);
+  // Где я живу. В другом ночлеге на те же ночи — только после «Не живу» здесь (как в «Транспорте»).
+  const me = user?.userId ?? "";
+  const myStays = view.tents.filter((x) => x.people.some((p) => p.id === me));
+  const pill = "flex-none px-3.5 py-1 rounded-full text-[13px] font-semibold disabled:opacity-40";
+
+  function stayButton(tent: Tent) {
+    if (!event) return null;
+    const mine = tent.people.find((p) => p.id === me);
+    if (mine) {
+      return (
+        <button
+          type="button"
+          onClick={() => actions.run(() => eventApi.unclaim(event.id, mine.claimId))}
+          className={`${pill} bg-border-light text-text-primary`}
+        >
+          {t("lodging.leave", lang)}
+        </button>
+      );
+    }
+    const full = tent.people.length >= tent.spots;
+    const busy = myStays.some((x) => staysOverlap(stayOf(x.data), stayOf(tent.data)));
+    return (
+      <button
+        type="button"
+        disabled={full || busy}
+        onClick={() => actions.run(() => eventApi.claim(event.id, tent.id, "book_spot"))}
+        className={`${pill} bg-accent-soft text-accent`}
+      >
+        {full ? t("transport.full", lang) : t("lodging.join", lang)}
+      </button>
+    );
+  }
 
   return (
     <>
@@ -161,6 +197,12 @@ export default function LodgingPage() {
             ]}
           />
         </div>
+      )}
+      {actions.error && <ErrorText>{actions.error}</ErrorText>}
+      {myStays.length > 0 && (
+        <p className="text-[13px] text-text-secondary">
+          {t("lodging.staying", lang).replace("{name}", myStays.map((x) => `«${x.name}»`).join(", "))}
+        </p>
       )}
       {view.nights.length > 0 && view.tents.length > 0 && (
         <>
@@ -208,9 +250,12 @@ export default function LodgingPage() {
               >
                 {checkIn && <Row label={t("lodging.checkIn", lang)}>{checkIn}</Row>}
                 {checkOut && <Row label={t("lodging.checkOut", lang)}>{checkOut}</Row>}
-                <Row label={t("lodging.living", lang)}>
-                  {tent.people.map((p) => p.nickname).join(", ") || t("transport.nobodyYet", lang)}
-                </Row>
+                <ActionRow
+                  label={t("lodging.living", lang)}
+                  sub={tent.people.map((p) => p.nickname).join(", ") || t("transport.nobodyYet", lang)}
+                >
+                  {stayButton(tent)}
+                </ActionRow>
                 {price && <Row label={t("lodging.price", lang)}>{price}</Row>}
                 {tent.notes && <Row label={t("lodging.note", lang)}>{tent.notes}</Row>}
               </ItemCard>

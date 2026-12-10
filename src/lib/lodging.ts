@@ -30,7 +30,7 @@ export interface Tent {
   checkOutDate: string;
   checkOutTime: string;
   period: string; // ключ для фильтра «Даты»: «заселение~выселение», "" — дат нет
-  people: { id: string; nickname: string }[];
+  people: { id: string; nickname: string; claimId: string }[];
   data: Record<string, unknown>;
 }
 
@@ -80,11 +80,28 @@ export function tents(event: LodgingEvent): Tent[] {
         checkOutDate,
         checkOutTime: str(data.checkOutTime),
         period: checkInDate || checkOutDate ? `${checkInDate}~${checkOutDate}` : "",
-        people: item.claims.filter((c) => c.claimType === "book_spot").map((c) => c.user),
+        people: item.claims.filter((c) => c.claimType === "book_spot").map((c) => ({ ...c.user, claimId: c.id })),
         data,
       };
     });
 }
+
+// Даты проживания из данных позиции.
+export interface Stay {
+  checkInDate: string;
+  checkOutDate: string;
+}
+export const stayOf = (data: Record<string, unknown>): Stay => ({
+  checkInDate: str(data.checkInDate),
+  checkOutDate: str(data.checkOutDate),
+});
+
+// Жить можно только в одном ночлеге за ночь: ночи [заселение, выселение) двух ночлегов
+// пересекаются. Нет даты заселения или выселения — с этой стороны без границы, поэтому
+// ночлег без дат пересекается с любым.
+export const staysOverlap = (a: Stay, b: Stay) =>
+  (!a.checkInDate || !b.checkOutDate || a.checkInDate < b.checkOutDate) &&
+  (!b.checkInDate || !a.checkOutDate || b.checkInDate < a.checkOutDate);
 
 // Ночлег занят в ночь с date на следующий день: от заселения (включительно) до выселения.
 export const coversNight = (tent: Tent, date: string) =>

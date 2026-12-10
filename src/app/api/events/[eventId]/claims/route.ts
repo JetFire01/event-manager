@@ -4,6 +4,7 @@ import { touchEvent } from "@/lib/activity";
 import { getCurrentUser } from "@/lib/auth";
 import { isParticipant, rejectIfArchived } from "@/lib/event-access";
 import { claimLimit, seatDirection } from "@/lib/seats";
+import { stayOf, staysOverlap } from "@/lib/lodging";
 
 export async function POST(
   request: NextRequest,
@@ -42,6 +43,8 @@ export async function POST(
   const limit = claimLimit(blockItem.block.type, claimType, itemData);
   // В каждую сторону — только один транспорт: чтобы пересесть, сначала «Не поеду» в текущем.
   const direction = blockItem.block.type === "transport" ? seatDirection(itemData, claimType) : null;
+  // Ночлег — тоже один за ночь: чтобы переселиться, сначала «Не живу» в текущем.
+  const stay = blockItem.block.type === "tent" && claimType === "book_spot" ? stayOf(itemData) : null;
 
   // Проверки и запись — в одной транзакции, иначе двое разом займут последнее место.
   const result = await prisma.$transaction(async (tx) => {
@@ -55,6 +58,19 @@ export async function POST(
         select: { claimType: true, blockItem: { select: { name: true, data: true } } },
       });
       const taken = mine.find((c) => seatDirection(JSON.parse(c.blockItem.data), c.claimType) === direction);
+      if (taken) return { busy: taken.blockItem.name };
+    }
+    if (stay) {
+      const mine = await tx.claim.findMany({
+        where: {
+          userId: user.userId,
+          claimType: "book_spot",
+          blockItemId: { not: blockItemId },
+          blockItem: { block: { eventId, type: "tent" } },
+        },
+        select: { blockItem: { select: { name: true, data: true } } },
+      });
+      const taken = mine.find((c) => staysOverlap(stayOf(JSON.parse(c.blockItem.data)), stay));
       if (taken) return { busy: taken.blockItem.name };
     }
     if (limit !== null) {
@@ -84,6 +100,12 @@ export async function POST(
   });
   if (!result) {
     return NextResponse.json({ error: "Свободных мест нет" }, { status: 409 });
+  }
+  if ("busy" in result && stay) {
+    return NextResponse.json(
+      { error: `В эти ночи вы уже живёте: «${result.busy}». Чтобы переселиться, сначала нажмите там «Не живу»` },
+      { status: 409 }
+    );
   }
   if ("busy" in result) {
     const where = direction === "back" ? "обратно" : "туда";

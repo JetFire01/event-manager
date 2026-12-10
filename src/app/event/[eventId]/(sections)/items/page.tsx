@@ -7,6 +7,7 @@ import { Card, EditRow, EmptyCard, ErrorText, Group, GroupLabel, SectionHeader }
 import { PersonField, TextField, ToggleField, FieldRow } from "@/components/event/Fields";
 import { useItemActions } from "@/components/event/useItemActions";
 import { BuyStatus } from "@/components/event/BuyStatus";
+import { PriceSheet } from "@/components/event/PriceSheet";
 import { Segmented } from "@/components/ui/Segmented";
 import { Sheet, SheetGroup } from "@/components/ui/Sheet";
 import { t, useLang } from "@/lib/i18n";
@@ -24,6 +25,7 @@ export default function ItemsPage() {
   const [editing, setEditing] = useState(false);
   const [scope, setScope] = useState<"mine" | "all">("all");
   const [sheet, setSheet] = useState<{ gear?: Gear } | null>(null);
+  const [pricing, setPricing] = useState<Gear | null>(null);
   const actions = useItemActions();
   const title = t("section.items", lang);
   if (!event || !user) return <SectionHeader title={title} />;
@@ -88,6 +90,13 @@ export default function ItemsPage() {
     await actions.run(() => eventApi.updateItem(event!.id, g.blockId, g.id, g.name, { ...g.data, ...changes }));
   }
 
+  // «Купил» у вещи без цены сначала спрашивает цену, как кружок в «Моих вещах».
+  function markBought(g: Gear) {
+    if (num(g.data.cost) > 0) return patchGear(g, { bought: true });
+    actions.setError("");
+    setPricing(g);
+  }
+
   async function setCount(g: Gear, count: number) {
     const mine = g.bringers.find((b) => b.userId === me);
     await actions.run(() =>
@@ -115,7 +124,7 @@ export default function ItemsPage() {
           />
         }
       />
-      {actions.error && <ErrorText>{actions.error}</ErrorText>}
+      {!pricing && actions.error && <ErrorText>{actions.error}</ErrorText>}
       {byCategory(shown).map((group) => (
         <div key={group.category}>
           <GroupLabel>{categoryLabel(group.category)}</GroupLabel>
@@ -134,7 +143,7 @@ export default function ItemsPage() {
                 lang={lang}
                 onCount={(n) => setCount(g, n)}
                 onTake={() => patchGear(g, { buyerUserId: me, buyerName: user.nickname })}
-                onBought={() => patchGear(g, { bought: true })}
+                onBought={() => markBought(g)}
               />
             ))}
           </Card>
@@ -142,6 +151,22 @@ export default function ItemsPage() {
       ))}
       {shown.length === 0 && (
         <EmptyCard>{scope === "mine" ? t("items.emptyMine", lang) : t("items.empty", lang)}</EmptyCard>
+      )}
+      {pricing && (
+        <PriceSheet
+          name={pricing.name}
+          lang={lang}
+          saving={actions.saving}
+          error={actions.error}
+          onClose={() => {
+            setPricing(null);
+            actions.setError("");
+          }}
+          onSave={async (cost) => {
+            const data = { ...pricing.data, bought: true, ...(cost !== undefined && { cost }) };
+            if (await actions.save(pricing.blockId, pricing.id, pricing.name, data)) setPricing(null);
+          }}
+        />
       )}
     </>
   );

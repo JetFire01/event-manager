@@ -15,6 +15,7 @@ import {
 } from "@/lib/blocks";
 import { MealCell, groupMenuItems } from "@/components/MenuBlock";
 import { carSeats, seatLegs, tentSpots } from "@/lib/seats";
+import { stayOf, staysOverlap } from "@/lib/lodging";
 import { useLang, t, blockTitle, serverError } from "@/lib/i18n";
 import { useSurveyState } from "@/components/event/SurveyState";
 import { currencyOf, DEFAULT_CURRENCY, formatMoney, type Currency } from "@/lib/currency";
@@ -740,8 +741,15 @@ function BlockSurvey({
         <CardTitle>{blockTitle(block.type, block.title, lang)}</CardTitle>
         <CardDescription>{t("survey.chooseTent", lang)}</CardDescription>
         <div className="mt-3 space-y-2">
-          {block.items.map((item) => {
+          {block.items.map((item, _, items) => {
             const data = JSON.parse(item.data);
+            // На те же ночи я уже живу в другом месте — «Занять» не показываем, как «Сесть» в транспорте.
+            const busy = items.some(
+              (other) =>
+                other.id !== item.id &&
+                other.claims.some((c) => c.claimType === "book_spot" && c.user.id === userId) &&
+                staysOverlap(stayOf(JSON.parse(other.data)), stayOf(data))
+            );
             const bookedSpots = item.claims.filter(
               (c) => c.claimType === "book_spot"
             ).length;
@@ -772,7 +780,7 @@ function BlockSurvey({
                   <Button size="sm" variant="destructive" onClick={() => onRemoveClaim(myBooking.id)}>
                     {t("survey.cancelSeat", lang)}
                   </Button>
-                ) : available > 0 ? (
+                ) : available > 0 && !busy ? (
                   <Button size="sm" variant="secondary" onClick={() => onClaim(item.id, "book_spot")}>
                     {t("survey.take", lang)}
                   </Button>

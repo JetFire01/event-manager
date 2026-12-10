@@ -566,6 +566,12 @@ const translations = {
     ru: "Цена делится поровну на тех, кто здесь живёт",
     en: "The price is split equally among those staying here",
   },
+  "lodging.join": { ru: "Живу", en: "I'm staying" },
+  "lodging.leave": { ru: "Не живу", en: "Not staying" },
+  "lodging.staying": {
+    ru: "Ты живёшь: {name}. На те же ночи в другое место — сначала нажми там «Не живу».",
+    en: "You're staying at {name}. To move elsewhere for the same nights, first tap “Not staying” there.",
+  },
   "lodging.whoPaid": { ru: "Кто заплатил", en: "Who paid" },
   "lodging.paidBy": { ru: "заплатил", en: "paid by" },
   "lodging.perPerson": { ru: "с человека", en: "per person" },

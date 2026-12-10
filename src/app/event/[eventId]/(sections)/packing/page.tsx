@@ -2,14 +2,12 @@
 
 import { useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { useCurrency, useEventDetails, useMoney } from "@/components/event/EventContext";
+import { useEventDetails, useMoney } from "@/components/event/EventContext";
 import { EmptyCard, ErrorText, Group, Pill, SectionHeader } from "@/components/event/Section";
-import { TextField } from "@/components/event/Fields";
 import { useItemActions } from "@/components/event/useItemActions";
-import { Sheet, SheetGroup } from "@/components/ui/Sheet";
+import { PriceSheet } from "@/components/event/PriceSheet";
 import { t, useLang } from "@/lib/i18n";
 import { eventApi } from "@/lib/event-api";
-import { toNumber } from "@/lib/items";
 import { PACKED, PACK_GROUPS, isDone, isShopping, packCounts, packingList, type PackItem } from "@/lib/packing";
 
 type Lang = "ru" | "en";
@@ -101,7 +99,7 @@ export default function PackingPage() {
       )}
       {pricing && (
         <PriceSheet
-          item={pricing}
+          name={pricing.name}
           lang={lang}
           saving={actions.saving}
           error={actions.error}
@@ -157,41 +155,5 @@ function PackRow({
         {sub && <span className="block text-[13px] text-text-secondary">{sub}</span>}
       </span>
     </div>
-  );
-}
-
-// Окно при первой отметке «куплено»: название и цена. Пустая цена — просто «куплено».
-// Поменять цену потом — в разделе позиции, в режиме изменения.
-function PriceSheet({
-  item,
-  lang,
-  saving,
-  error,
-  onClose,
-  onSave,
-}: {
-  item: PackItem;
-  lang: Lang;
-  saving: boolean;
-  error: string;
-  onClose: () => void;
-  onSave: (cost: number | undefined) => void;
-}) {
-  const currency = useCurrency();
-  const [cost, setCost] = useState("");
-  return (
-    <Sheet
-      title={item.name}
-      cancelLabel={t("section.cancel", lang)}
-      saveLabel={t("section.done", lang)}
-      onClose={onClose}
-      onSave={() => onSave(toNumber(cost))}
-      saving={saving}
-      error={error}
-    >
-      <SheetGroup label={t("packing.priceHint", lang)}>
-        <TextField label={t("items.price", lang)} type="number" value={cost} onChange={setCost} placeholder="0" suffix={currency} autoFocus />
-      </SheetGroup>
-    </Sheet>
   );
 }

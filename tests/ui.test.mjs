@@ -889,7 +889,7 @@ describe("еда и покупки", () => {
     });
   });
 
-  test("вещь «купить»: «Куплю» в опроснике и «Вещах», в «Моих вещах» — «куплено» с окошком цены", async () => {
+  test("вещь «купить»: «Куплю» в опроснике и «Вещах», «куплено» с окошком цены в «Вещах» и «Моих вещах»", async () => {
     const created = await createEvent(owner, { title: "Купить вещи" });
     await visited(created, owner);
     const event = { ...created, page: `/event/${created.id}` };
@@ -918,8 +918,18 @@ describe("еда и покупки", () => {
       await waitFor("«Купил» у обеих вещей", () =>
         s.page.$$eval("button", (list) => list.filter((b) => b.textContent.trim() === "Купил").length === 2)
       );
+      // У газа нет цены — «Купил» сначала спрашивает её; «Отмена» ничего не меняет.
       await s.press("Купил", "Газ");
+      await s.waitForText(hint, "Газ");
+      await s.press("Отмена");
+      await s.waitForNoText(hint);
+      assert.equal((await dataOf("equipment", gas)).bought, undefined);
+      await s.press("Купил", "Газ");
+      await s.fill('input[aria-label="Цена"]', "12");
+      await s.press("Готово");
       await waitFor("газ куплен", async () => (await dataOf("equipment", gas)).bought === true);
+      assert.equal((await dataOf("equipment", gas)).cost, 12);
+      await s.waitForNoText(hint);
 
       // «Мои вещи»: «Купить» считается в «Куплено».
       await s.open(`${event.page}/packing`);
@@ -944,6 +954,11 @@ describe("еда и покупки", () => {
 
       await s.open(`${event.page}/items`);
       await s.waitForText("купил Owner", "покупает Owner", "✓ куплено");
+      // Цена у газа уже есть — «Купил» отмечает сразу, без окна.
+      await s.press("Купил", "Газ");
+      await waitFor("газ снова куплен", async () => (await dataOf("equipment", gas)).bought === true);
+      assert.equal(await s.sees(hint), false);
+      assert.equal((await dataOf("equipment", gas)).cost, 12);
     });
   });
 
@@ -1567,6 +1582,58 @@ describe("ночлег", () => {
       await s.waitForText("Ibis", "Отели · 1");
       await s.page.select('select[aria-label="Даты"]', "");
       await s.waitForText("Студия", "Шатёр");
+    });
+  });
+
+  test("«Живу» и «Не живу» без режима изменения; на одни ночи — один ночлег, и в опроснике тоже", async () => {
+    const created = await createEvent(owner, { title: "Где живём" });
+    await visited(created, owner);
+    const event = { ...created, page: `/event/${created.id}` };
+    const tentBlock = (await owner.get(event.url)).json.blocks.find((b) => b.type === "tent").id;
+    const hotel = (name, checkInDate, checkOutDate) =>
+      addItem(owner, event, tentBlock, name, { kind: "hotel", totalSeats: 2, checkInDate, checkOutDate });
+    const paris = await hotel("Париж", "2027-07-06", "2027-07-08");
+    await hotel("Берлин", "2027-07-08", "2027-07-10");
+    await addItem(owner, event, tentBlock, "Шатёр", { totalSeats: 3 });
+    const stays = async () =>
+      (await owner.get(event.url)).json.blocks
+        .find((b) => b.id === tentBlock)
+        .items.filter((i) => i.claims.some((c) => c.claimType === "book_spot"))
+        .map((i) => i.name)
+        .sort();
+    const hint = "Ты живёшь: «Париж». На те же ночи в другое место — сначала нажми там «Не живу».";
+
+    await withScreen({ client: owner }, async (s) => {
+      const disabled = (inside) => s.page.$eval(s.control("Живу", inside), (b) => b.disabled);
+      await s.open(`${event.page}/lodging`);
+      await s.waitForText("Париж", "Живут\nпока никто");
+      await s.press("Живу", "Париж");
+      await waitFor("живу в Париже", async () => (await stays()).join() === "Париж");
+      await s.waitForText("Не живу", hint, "Живут\nOwner", "1/2");
+      // Шатёр без дат — на все ночи, в том числе парижские; Берлин начинается в день выселения.
+      assert.equal(await disabled("Шатёр"), true);
+      assert.equal(await disabled("Берлин"), false);
+      await s.press("Живу", "Берлин");
+      await waitFor("живу и в Берлине", async () => (await stays()).join() === "Берлин,Париж");
+      await s.waitForText("Ты живёшь: «Париж», «Берлин»");
+      await s.press("Не живу", "Берлин");
+      await waitFor("выселился из Берлина", async () => (await stays()).join() === "Париж");
+      await s.waitForText(hint);
+      await s.press("Не живу", "Париж");
+      await waitFor("выселился", async () => (await stays()).length === 0);
+      await waitFor("шатёр снова доступен", async () => !(await disabled("Шатёр")));
+      assert.ok(!(await s.sees("Ты живёшь")));
+    });
+
+    // Опросник: живу в Париже — у Шатра «Занять» нет, у Берлина есть.
+    assert.equal((await owner.post(`${event.url}/claims`, { blockItemId: paris, claimType: "book_spot" })).status, 200);
+    await withScreen({ client: owner }, async (s) => {
+      await s.open(`${event.page}/survey`);
+      await s.waitForText("Париж", "Берлин", "Шатёр");
+      assert.ok(await s.has("Отменить", "Париж"));
+      assert.ok(await s.has("Занять", "Берлин"));
+      // «Занять» только одна — у Берлина.
+      assert.equal((await s.page.$$(s.control("Занять"))).length, 1);
     });
   });
 });

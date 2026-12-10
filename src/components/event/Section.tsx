@@ -130,6 +130,19 @@ export function Row({
   );
 }
 
+// Строка с кнопкой справа: название, подпись (кто едет / живёт) и «Поеду / Не поеду», «Живу / Не живу».
+export function ActionRow({ label, sub, children }: { label: string; sub?: string; children?: ReactNode }) {
+  return (
+    <div className="ml-5 pr-5 py-2.5 flex items-center justify-between gap-4 border-t border-border-light first:border-t-0">
+      <span className="min-w-0">
+        <span className="block text-[15px] text-text-primary break-words">{label}</span>
+        {sub && <span className="block text-[13px] text-text-secondary break-words">{sub}</span>}
+      </span>
+      {children}
+    </div>
+  );
+}
+
 // «Изменить» (синим) и «Удалить» (красным) справа у строки в режиме правки.
 export function RowActions({ onEdit, onDelete }: { onEdit?: () => void; onDelete?: () => void }) {
   const { lang } = useLang();
