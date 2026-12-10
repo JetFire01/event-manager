@@ -2,7 +2,7 @@
 // что и settle (settlement.ts). Только чтение.
 import { calculateFinances } from "./money.ts";
 import { carFuel } from "./fuel.ts";
-import { hasPayer } from "./settlement.ts";
+import { hasPayer, SHARED_BY_CLAIM } from "./settlement.ts";
 
 type FinanceEvent = Parameters<typeof calculateFinances>[0];
 
@@ -10,7 +10,7 @@ export type SplitKind =
   | "byDays" // еда: на всех, кто едет, пропорционально дням
   | "all" // покупные вещи: поровну на всех, кто едет
   | "drinkers" // алкоголь: на тех, кто пьёт этот напиток
-  | "optIn" // активности, пиротехника, плёнка: на записавшихся
+  | "optIn" // активности, пиротехника, плёнка: на записавшихся; ночлег — на живущих
   | "car" // бензин машины в одну сторону: на записавшихся в машину (fuel.ts)
   | "roundTrip" // бензин «туда и обратно»: пополам на едущих туда и на едущих обратно
   | "none"; // в расчёте ни на кого не делится (в том числе — плательщик не указан)
@@ -58,10 +58,11 @@ export function expenses(event: FinanceEvent): Expense[] {
         if (["food", "day_food", "custom"].includes(block.type)) split = "byDays";
         else if (block.type === "equipment" && data.itemMode === "buy") split = "all";
         else if (block.type === "alcohol") split = "drinkers";
-        else if (block.type === "activities") {
-          // Делит settlement.ts: на записавшихся, кто едет.
+        else if (SHARED_BY_CLAIM[block.type]) {
+          // Активности и ночлег делит settlement.ts: на записавшихся / живущих, кто едет.
+          const claimType = SHARED_BY_CLAIM[block.type];
           count = new Set(
-            item.claims.filter((c) => c.claimType === "opt_in" && going.has(c.user.id)).map((c) => c.user.id)
+            item.claims.filter((c) => c.claimType === claimType && going.has(c.user.id)).map((c) => c.user.id)
           ).size;
           split = "optIn";
         } else if (block.type === "pyrotechnics" || block.type === "film") {

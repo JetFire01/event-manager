@@ -1474,6 +1474,103 @@ describe("страница тусовки", () => {
   });
 });
 
+describe("ночлег", () => {
+  const modal = ".fixed.inset-0";
+  const lodgingOf = async (event) =>
+    Object.fromEntries(
+      (await owner.get(event.url)).json.blocks.find((b) => b.type === "tent").items.map((i) => [i.name, JSON.parse(i.data)])
+    );
+
+  test("тип, цена, заселение и выселение; группы по типам и фильтр «Даты»", async () => {
+    const created = await createEvent(owner, { title: "Ночлеги" });
+    await visited(created, owner);
+    const event = { ...created, page: `/event/${created.id}` };
+    const tentBlock = (await owner.get(event.url)).json.blocks.find((b) => b.type === "tent").id;
+    await addItem(owner, event, tentBlock, "Шатёр", { totalSeats: 3 });
+
+    await withScreen({ client: owner }, async (s) => {
+      await s.open(`${event.page}/lodging`);
+      await s.press("Изменить");
+      await s.press("Добавить");
+      await s.waitForText("Новый ночлег", "Тип ночлега", "Цена делится поровну на тех, кто здесь живёт");
+      assert.ok(!(await s.sees("Новая палатка")));
+      // Порядок полей: Название, Тип ночлега, Мест, Цена, Кто заплатил, Заселение…, Выселение…
+      const text = await s.text();
+      const order = ["Название", "Тип ночлега", "Мест", "Цена", "Кто заплатил", "Заселение", "Время заселения", "Выселение", "Время выселения"];
+      const at = order.map((l) => text.indexOf(l, text.indexOf("Новый ночлег")));
+      assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), JSON.stringify(at));
+
+      await s.fill(s.hinted("Палатка Стаса"), "Ibis");
+      await s.press("Отель");
+      await s.fill('input[aria-label="Мест"]', "2");
+      await s.fill('input[aria-label="Цена"]', "100");
+      await s.page.select('select[aria-label="Кто заплатил"]', ownerId);
+      await s.fill('input[aria-label="Заселение"]', "2027-07-08");
+      await s.fill('input[aria-label="Время заселения"]', "15:00");
+      await s.fill('input[aria-label="Выселение"]', "2027-07-10");
+      await s.fill('input[aria-label="Время выселения"]', "11:00");
+      await s.press("Добавить", "Новый ночлег");
+      await s.waitForNoText("Новый ночлег");
+
+      // Выселение раньше заселения — ошибка, ничего не сохраняется.
+      await s.press("Добавить");
+      await s.fill(s.hinted("Палатка Стаса"), "Ошибка");
+      await s.fill('input[aria-label="Заселение"]', "2027-07-09");
+      await s.fill('input[aria-label="Выселение"]', "2027-07-08");
+      await s.press("Добавить", "Новый ночлег");
+      await s.waitForText("Выселение раньше заселения");
+      await s.press("Отмена");
+      await s.waitForNoText("Новый ночлег");
+
+      await s.press("Добавить");
+      await s.fill(s.hinted("Палатка Стаса"), "Студия");
+      await s.press("Апартаменты");
+      await s.fill('input[aria-label="Мест"]', "2");
+      await s.fill('input[aria-label="Заселение"]', "2027-07-06");
+      await s.fill('input[aria-label="Выселение"]', "2027-07-08");
+      await s.press("Добавить", "Новый ночлег");
+      await s.waitForNoText("Новый ночлег");
+      await s.waitForText("Отели · 1 · 2 места", "Апартаменты · 1 · 2 места", "Палатки · 1 · 3 места", "8–10 июля");
+
+      const saved = await lodgingOf(event);
+      assert.deepEqual(saved.Ibis, {
+        kind: "hotel",
+        totalSeats: 2,
+        cost: 100,
+        buyerUserId: ownerId,
+        buyerName: "Owner",
+        checkInDate: "2027-07-08",
+        checkInTime: "15:00",
+        checkOutDate: "2027-07-10",
+        checkOutTime: "11:00",
+      });
+      assert.deepEqual(saved["Студия"], {
+        kind: "apartment",
+        totalSeats: 2,
+        checkInDate: "2027-07-06",
+        checkOutDate: "2027-07-08",
+      });
+      assert.ok(!("Ошибка" in saved));
+
+      await s.press("Готово");
+      await s.waitForText("Палатки · 1", "Отели · 1", "Апартаменты · 1", "Даты:");
+      const view = await s.text();
+      const groups = ["Палатки · 1", "Отели · 1", "Апартаменты · 1"].map((g) => view.indexOf(g));
+      assert.ok(groups[0] < groups[1] && groups[1] < groups[2], JSON.stringify(groups));
+      await s.waitForText("Заселение\n8 июля, 15:00", "Выселение\n10 июля, 11:00", "Цена\n100\u00a0BYN, заплатил Owner");
+
+      const options = await s.page.$$eval('select[aria-label="Даты"] option', (list) => list.map((o) => o.textContent));
+      assert.deepEqual(options, ["Все даты", "6–8 июля", "8–10 июля"]);
+      await s.page.select('select[aria-label="Даты"]', "2027-07-08~2027-07-10");
+      await s.waitForNoText("Студия");
+      assert.ok(!(await s.sees("Шатёр")) && !(await s.sees("Палатки · ")));
+      await s.waitForText("Ibis", "Отели · 1");
+      await s.page.select('select[aria-label="Даты"]', "");
+      await s.waitForText("Студия", "Шатёр");
+    });
+  });
+});
+
 describe("шаблоны в тусовке", () => {
   const modal = ".fixed.inset-0";
   const submit = `${modal} button[type=submit]`;
@@ -1596,11 +1693,12 @@ describe("шаблоны в тусовке", () => {
       await s.press("Из шаблона");
       await s.waitForText("3 места · 40 за поездку · двухслойная");
       await s.click(choice("Палатка Пети"));
-      await s.waitForText("Новая палатка");
+      await s.waitForText("Новый ночлег");
+      assert.equal(await s.value('input[aria-label="Цена"]'), "");
       await s.click(submit);
       await closed(s);
       await s.waitForText("Палатка Пети");
-      assert.deepEqual(await itemsOf(event, "tent"), [["Палатка Пети", { totalSeats: 3, notes: "Двухслойная" }]]);
+      assert.deepEqual(await itemsOf(event, "tent"), [["Палатка Пети", { kind: "tent", totalSeats: 3, notes: "Двухслойная" }]]);
 
       // Активность: описание — в примечания, места; цену вводят заново.
       await s.open(`${event.page}/activities`);

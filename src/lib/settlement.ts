@@ -136,17 +136,20 @@ function roundKeepingSum(values: number[]): number[] {
   return out.map((c) => c / 100);
 }
 
-// Покупки для активностей: money.ts зачисляет их покупателю (шаг 8), но ни на кого не
-// делит. Делим здесь поровну на записавшихся, кто едет; копейки — первым по списку.
-// Записавшихся нет — расход остаётся нераспределённым, как плёнка без желающих.
-function activityShares(event: FinanceEvent, going: Set<string>): Map<string, number> {
+// Цены активностей и ночлега: money.ts зачисляет их покупателю (шаг 8), но ни на кого не
+// делит. Делим здесь поровну на записавшихся в активность / живущих в ночлеге, кто едет;
+// копейки — первым по списку. Таких нет — расход остаётся нераспределённым, как плёнка без желающих.
+export const SHARED_BY_CLAIM: Record<string, string> = { activities: "opt_in", tent: "book_spot" };
+
+function claimShares(event: FinanceEvent, going: Set<string>): Map<string, number> {
   const shares = new Map<string, number>();
   for (const block of event.blocks) {
-    if (block.type !== "activities") continue;
+    const claimType = SHARED_BY_CLAIM[block.type];
+    if (!claimType) continue;
     for (const item of block.items) {
       const cost = parse(item.data).cost;
       if (typeof cost !== "number" || !Number.isFinite(cost) || cost <= 0) continue;
-      const people = [...new Set(item.claims.filter((c) => c.claimType === "opt_in").map((c) => c.user.id))].filter(
+      const people = [...new Set(item.claims.filter((c) => c.claimType === claimType).map((c) => c.user.id))].filter(
         (id) => going.has(id)
       );
       if (!people.length) continue;
@@ -160,7 +163,7 @@ function activityShares(event: FinanceEvent, going: Set<string>): Map<string, nu
 export function settle(event: FinanceEvent, transfers: TransferRecord[] = []): Settlement {
   const base = paidOnly(event, false);
   const finances = calculateFinances(scaled(base));
-  const activities = activityShares(base, new Set(finances.participants.map((f) => f.userId)));
+  const shared = claimShares(base, new Set(finances.participants.map((f) => f.userId)));
   const cars = carFuel(paidOnly(event, true));
   const fuel = fuelShares(cars);
   // Бензин зачисляем водителю здесь же: так он округляется один раз, в копейках.
@@ -170,7 +173,7 @@ export function settle(event: FinanceEvent, transfers: TransferRecord[] = []): S
   }
   const exact = finances.participants.map(
     (f) =>
-      f.total / SCALE + (fuelPaid.get(f.userId) ?? 0) - (fuel.get(f.userId) ?? 0) - (activities.get(f.userId) ?? 0)
+      f.total / SCALE + (fuelPaid.get(f.userId) ?? 0) - (fuel.get(f.userId) ?? 0) - (shared.get(f.userId) ?? 0)
   );
   const rounded = roundKeepingSum(exact);
   const people: Person[] = finances.participants.map((f, i) => {

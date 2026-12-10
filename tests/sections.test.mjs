@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { before, describe, test } from "node:test";
 import { createClient } from "@libsql/client";
 import { dateRuns, placesConfig, placesOn, tripPlaces } from "../src/lib/places.ts";
+import { buildLodging } from "../src/lib/lodging.ts";
 import { addItem, createApp, createEvent, people } from "./helpers.mjs";
 
 // Разделы страницы тусовки: блоки, которые есть у каждой тусовки.
@@ -338,5 +339,67 @@ describe("места по дням (раздел «Даты»)", () => {
       ["2027-05-04", "2027-05-05"],
       ["2027-05-31", "2027-06-01"],
     ]);
+  });
+});
+
+describe("ночлег: типы, заселение и выселение", () => {
+  const user = (id) => ({ id, nickname: id });
+  const going = (id) => ({ attending: "yes", user: user(id), surveyResponses: [] });
+  const lodging = (name, data, living = []) => ({
+    id: name,
+    name,
+    data: JSON.stringify(data),
+    claims: living.map((id) => ({ id: `${name}-${id}`, claimType: "book_spot", user: user(id) })),
+  });
+  const trip = (items) => ({
+    participants: ["a", "b", "c"].map(going),
+    blocks: [
+      { id: "d", type: "date_place", config: JSON.stringify({ startDate: "2027-07-06", endDate: "2027-07-10" }), items: [] },
+      { id: "t", type: "tent", config: "{}", items },
+    ],
+  });
+
+  test("без типа — палатка; периоды — по дате заселения", () => {
+    const view = buildLodging(
+      trip([
+        lodging("Шатёр", { totalSeats: 3 }),
+        lodging("Ibis", { kind: "hotel", totalSeats: 2, checkInDate: "2027-07-08", checkOutDate: "2027-07-10" }),
+        lodging("Студия", { kind: "apartment", totalSeats: 2, checkInDate: "2027-07-06", checkOutDate: "2027-07-08" }),
+        lodging("Хостел", { kind: "spaceship", totalSeats: 1, checkInDate: "2027-07-06", checkOutDate: "2027-07-08" }),
+      ])
+    );
+    assert.deepEqual(
+      view.tents.map((x) => [x.name, x.kind, x.period]),
+      [
+        ["Шатёр", "tent", ""],
+        ["Ibis", "hotel", "2027-07-08~2027-07-10"],
+        ["Студия", "apartment", "2027-07-06~2027-07-08"],
+        ["Хостел", "tent", "2027-07-06~2027-07-08"],
+      ]
+    );
+    assert.deepEqual(view.periods, ["2027-07-06~2027-07-08", "2027-07-08~2027-07-10"]);
+  });
+
+  test("места по ночам: ночлег с датами — только с заселения до выселения", () => {
+    const view = buildLodging(
+      trip([
+        lodging("Студия", { kind: "apartment", totalSeats: 3, checkInDate: "2027-07-06", checkOutDate: "2027-07-08" }, ["a"]),
+        lodging("Ibis", { kind: "hotel", totalSeats: 2, checkInDate: "2027-07-08", checkInTime: "15:00" }, ["b"]),
+      ])
+    );
+    assert.deepEqual(
+      view.nights.map((n) => [n.date, n.people, n.spots]),
+      [
+        ["2027-07-06", 3, 3],
+        ["2027-07-07", 3, 3],
+        ["2027-07-08", 3, 2],
+        ["2027-07-09", 3, 2],
+      ]
+    );
+    assert.deepEqual(
+      view.short.map((n) => n.date),
+      ["2027-07-08", "2027-07-09"]
+    );
+    assert.deepEqual(view.withoutSpot, ["c"]);
   });
 });

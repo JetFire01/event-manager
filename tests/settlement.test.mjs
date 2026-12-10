@@ -272,6 +272,31 @@ describe("список расходов", () => {
     assert.equal(settle(event).unallocated, 0);
   });
 
+  test("цена ночлега делится поровну на живущих, кто едет", () => {
+    const event = trip();
+    event.blocks.push(
+      block("tent", [
+        item("Ibis", { kind: "hotel", cost: 100, buyerUserId: "a" }, [
+          ["book_spot", gosha],
+          ["book_spot", owner],
+          ["book_spot", lesha],
+        ]),
+        item("Шатёр", { cost: 30, buyerUserId: "o" }),
+        item("Хостел", { cost: 25 }, [["book_spot", anna]]),
+      ])
+    );
+    const plan = settle(event);
+    // Ibis: Аня +100, Гоша и Owner по −50 (Лёша не едет). Шатёр — никто не живёт: висит.
+    // Хостел без плательщика в расчёт не входит.
+    const by = Object.fromEntries(plan.people.map((p) => [p.userId, p.balance]));
+    assert.deepEqual(by, { g: -40, o: -10, a: 80 });
+    assert.equal(plan.unallocated, 30);
+    const split = Object.fromEntries(expenses(event).map((e) => [e.name, [e.payer, e.split, e.count]]));
+    assert.deepEqual(split["Ibis"], ["Аня", "optIn", 2]);
+    assert.deepEqual(split["Шатёр"], ["Owner", "optIn", 0]);
+    assert.deepEqual(split["Хостел"], ["", "none", 0]);
+  });
+
   test("покупка без плательщика никому не начисляется и не путает «не распределено»", () => {
     const event = trip();
     event.blocks.push(

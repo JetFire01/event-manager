@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { useEventDetails } from "@/components/event/EventContext";
+import { Fragment, useState } from "react";
+import { EventParticipant, useCurrency, useEventDetails, useMoney } from "@/components/event/EventContext";
 import {
   Card,
   EditRow,
@@ -12,29 +12,48 @@ import {
   ItemCard,
   NoticeBar,
   Pill,
+  PillSelect,
   Row,
   SectionHeader,
 } from "@/components/event/Section";
-import { TextField } from "@/components/event/Fields";
+import { FieldRow, PersonField, TextField } from "@/components/event/Fields";
+import { Segmented } from "@/components/ui/Segmented";
 import { useItemActions } from "@/components/event/useItemActions";
 import { TemplatePicker, useDirectory, type TemplatePreset as Preset } from "@/components/event/TemplatePicker";
 import { lodgingSummary, type LodgingTemplateData } from "@/lib/template-summary";
 import { Sheet, SheetGroup } from "@/components/ui/Sheet";
-import { plural, t, useLang } from "@/lib/i18n";
+import { plural, t, useLang, type TranslationKey } from "@/lib/i18n";
 import { formatDateRange } from "@/lib/overview";
 import { addDays } from "@/lib/presence";
-import { buildLodging, Night, Tent, tents } from "@/lib/lodging";
-import { compact, numText, str, toNumber } from "@/lib/items";
+import { buildLodging, LODGING_KINDS, LodgingKind, lodgingKind, Night, Tent, tents } from "@/lib/lodging";
+import { compact, numText, payerId, payerName, str, toNumber, withPayer } from "@/lib/items";
 
 type Lang = "ru" | "en";
 
 const spotsText = (n: number, lang: Lang) => plural(n, lang, ["место", "места", "мест"], ["spot", "spots"]);
 const nightText = (date: string, lang: Lang) => formatDateRange(date, addDays(date, 1), lang);
+const dateText = (date: string, lang: Lang) => (date ? formatDateRange(date, date, lang) : "");
+const whenText = (date: string, time: string, lang: Lang) => [dateText(date, lang), time].filter(Boolean).join(", ");
+// Период «заселение~выселение» для фильтра «Даты»: «6–9 июля», «с 6 июля» → «6 июля», «– 9 июля».
+const periodText = (period: string, lang: Lang) => {
+  const [from, to] = period.split("~");
+  if (from && to) return formatDateRange(from, to, lang);
+  return from ? dateText(from, lang) : `– ${dateText(to, lang)}`;
+};
+const GROUP_KEYS: Record<LodgingKind, TranslationKey> = {
+  tent: "lodging.tents",
+  hotel: "lodging.hotels",
+  apartment: "lodging.apartments",
+};
+const byKind = (list: Tent[]) =>
+  LODGING_KINDS.map((kind) => ({ kind, items: list.filter((x) => x.kind === kind) })).filter((g) => g.items.length);
 
 export default function LodgingPage() {
   const { lang } = useLang();
   const { event } = useEventDetails();
+  const fmt = useMoney();
   const [editing, setEditing] = useState(false);
+  const [period, setPeriod] = useState("");
   const [sheet, setSheet] = useState<{ tent?: Tent; preset?: Preset } | null>(null);
   const [picking, setPicking] = useState(false);
   const directory = useDirectory<LodgingTemplateData>("/api/lodging-templates", editing);
@@ -48,6 +67,7 @@ export default function LodgingPage() {
       key={sheet.tent?.id ?? "new"}
       tent={sheet.tent}
       preset={sheet.preset}
+      participants={event.participants}
       lang={lang}
       saving={actions.saving}
       error={actions.error}
@@ -63,7 +83,6 @@ export default function LodgingPage() {
 
   if (editing) {
     const list = tents(event);
-    const total = list.reduce((s, x) => s + x.spots, 0);
     return (
       <>
         <SectionHeader
@@ -75,20 +94,30 @@ export default function LodgingPage() {
         />
         {!sheet && actions.error && <ErrorText>{actions.error}</ErrorText>}
         {list.length > 0 ? (
-          <Group label={`${t("lodging.tents", lang)} · ${list.length} · ${spotsText(total, lang)}`}>
-            {list.map((tent) => (
-              <EditRow
-                key={tent.id}
-                label={tent.name}
-                sub={[spotsText(tent.spots, lang), tent.notes].filter(Boolean).join(" · ")}
-                onEdit={() => {
-                  actions.setError("");
-                  setSheet({ tent });
-                }}
-                onDelete={() => block && actions.remove(block.id, tent.id, tent.name)}
-              />
-            ))}
-          </Group>
+          byKind(list).map(({ kind, items }) => (
+            <Group
+              key={kind}
+              label={`${t(GROUP_KEYS[kind], lang)} · ${items.length} · ${spotsText(
+                items.reduce((s, x) => s + x.spots, 0),
+                lang
+              )}`}
+            >
+              {items.map((tent) => (
+                <EditRow
+                  key={tent.id}
+                  label={tent.name}
+                  sub={[spotsText(tent.spots, lang), tent.period && periodText(tent.period, lang), tent.notes]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  onEdit={() => {
+                    actions.setError("");
+                    setSheet({ tent });
+                  }}
+                  onDelete={() => block && actions.remove(block.id, tent.id, tent.name)}
+                />
+              ))}
+            </Group>
+          ))
         ) : (
           <EmptyCard>{t("lodging.empty", lang)}</EmptyCard>
         )}
@@ -101,7 +130,7 @@ export default function LodgingPage() {
             onPick={(x) => {
               setPicking(false);
               actions.setError("");
-              // Цена из шаблона не переносится: у ночлега в тусовке её нет.
+              // Цена из шаблона не переносится (решение владельца): её вводят в тусовке.
               setSheet({ preset: { name: x.name, data: { totalSeats: x.seats, notes: x.notes ?? "" } } });
             }}
           />
@@ -112,55 +141,90 @@ export default function LodgingPage() {
 
   const view = buildLodging(event);
   const people = (n: number) => plural(n, lang, ["человек", "человека", "человек"], ["person", "people"]);
+  const selected = view.periods.includes(period) ? period : "";
+  const shown = selected ? view.tents.filter((x) => x.period === selected) : view.tents;
+  // Для подсказки «не хватает» — ночь, где не хватает больше всего мест.
+  const worst = view.short.reduce<Night | null>((w, n) => (!w || n.people - n.spots > w.people - w.spots ? n : w), null);
 
   return (
     <>
       <SectionHeader title={title} onEdit={() => setEditing(true)} />
+      {view.tents.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 -mt-1">
+          <PillSelect
+            label={t("lodging.dates", lang)}
+            value={selected}
+            onChange={setPeriod}
+            options={[
+              { value: "", label: t("lodging.allDates", lang) },
+              ...view.periods.map((p) => ({ value: p, label: periodText(p, lang) })),
+            ]}
+          />
+        </div>
+      )}
       {view.nights.length > 0 && view.tents.length > 0 && (
         <>
           <GroupLabel>{t("lodging.nights", lang)}</GroupLabel>
-          <NightsChart nights={view.nights} spots={view.spots} lang={lang} />
+          <NightsChart nights={view.nights} lang={lang} />
         </>
       )}
 
       {view.withoutSpot.length > 0 && (
         <NoticeBar title={`${t("lodging.noSpot", lang)} · ${view.withoutSpot.length}`}>
-          {view.short.length > 0 &&
+          {worst &&
             `${t("lodging.shortNights", lang)} ${view.short.map((n) => nightText(n.date, lang)).join(", ")}, ${people(
-              Math.max(...view.short.map((n) => n.people))
-            )} ${t("lodging.for", lang)} ${spotsText(view.spots, lang)}: `}
+              worst.people
+            )} ${t("lodging.for", lang)} ${spotsText(worst.spots, lang)}: `}
           {view.withoutSpot.join(", ")}
         </NoticeBar>
       )}
 
-      {view.tents.length > 0 && <GroupLabel>{`${t("lodging.tents", lang)} · ${view.tents.length}`}</GroupLabel>}
-      {view.tents.map((tent) => {
-        const full = tent.people.length >= tent.spots;
-        return (
-          <ItemCard
-            key={tent.id}
-            title={tent.name}
-            badge={
-              <Pill tone={full ? "positive" : "neutral"}>
-                {`${tent.people.length}/${tent.spots}`}
-                {full && ` · ${t("transport.full", lang)}`}
-              </Pill>
-            }
-          >
-            <Row label={t("lodging.living", lang)}>
-              {tent.people.map((p) => p.nickname).join(", ") || t("transport.nobodyYet", lang)}
-            </Row>
-            {tent.notes && <Row label={t("lodging.note", lang)}>{tent.notes}</Row>}
-          </ItemCard>
-        );
-      })}
+      {byKind(shown).map(({ kind, items }) => (
+        <Fragment key={kind}>
+          <GroupLabel>{`${t(GROUP_KEYS[kind], lang)} · ${items.length}`}</GroupLabel>
+          {items.map((tent) => {
+            const full = tent.people.length >= tent.spots;
+            const payer = payerName(event.participants, tent.data.buyerUserId, tent.data.buyerName);
+            const price = tent.cost
+              ? [
+                  payer ? `${fmt(tent.cost)}, ${t("lodging.paidBy", lang)} ${payer}` : fmt(tent.cost),
+                  tent.people.length ? `${fmt(tent.cost / tent.people.length)} ${t("lodging.perPerson", lang)}` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : "";
+            const checkIn = whenText(tent.checkInDate, tent.checkInTime, lang);
+            const checkOut = whenText(tent.checkOutDate, tent.checkOutTime, lang);
+            return (
+              <ItemCard
+                key={tent.id}
+                title={tent.name}
+                badge={
+                  <Pill tone={full ? "positive" : "neutral"}>
+                    {`${tent.people.length}/${tent.spots}`}
+                    {full && ` · ${t("transport.full", lang)}`}
+                  </Pill>
+                }
+              >
+                {checkIn && <Row label={t("lodging.checkIn", lang)}>{checkIn}</Row>}
+                {checkOut && <Row label={t("lodging.checkOut", lang)}>{checkOut}</Row>}
+                <Row label={t("lodging.living", lang)}>
+                  {tent.people.map((p) => p.nickname).join(", ") || t("transport.nobodyYet", lang)}
+                </Row>
+                {price && <Row label={t("lodging.price", lang)}>{price}</Row>}
+                {tent.notes && <Row label={t("lodging.note", lang)}>{tent.notes}</Row>}
+              </ItemCard>
+            );
+          })}
+        </Fragment>
+      ))}
       {view.tents.length === 0 && <EmptyCard>{t("lodging.empty", lang)}</EmptyCard>}
     </>
   );
 }
 
-function NightsChart({ nights, spots, lang }: { nights: Night[]; spots: number; lang: Lang }) {
-  const max = Math.max(spots, ...nights.map((n) => n.people), 1);
+function NightsChart({ nights, lang }: { nights: Night[]; lang: Lang }) {
+  const max = Math.max(...nights.map((n) => Math.max(n.spots, n.people)), 1);
   // Подписи: первая, последняя и пара между ними.
   const step = Math.max(1, Math.ceil((nights.length - 1) / 3));
   const labels = new Set(nights.map((_, i) => i).filter((i) => i % step === 0 || i === nights.length - 1));
@@ -185,8 +249,8 @@ function NightsChart({ nights, spots, lang }: { nights: Night[]; spots: number; 
         {nights.map((n) => (
           <div
             key={n.date}
-            title={`${nightText(n.date, lang)}: ${n.people} / ${spots}`}
-            className={`flex-1 min-w-[3px] rounded-[3px] ${n.people > spots ? "bg-[#FF9F0A]" : "bg-accent/40"}`}
+            title={`${nightText(n.date, lang)}: ${n.people} / ${n.spots}`}
+            className={`flex-1 min-w-[3px] rounded-[3px] ${n.people > n.spots ? "bg-[#FF9F0A]" : "bg-accent/40"}`}
             style={{ height: `${Math.max(8, (n.people / max) * 100)}%` }}
           />
         ))}
@@ -209,6 +273,7 @@ function NightsChart({ nights, spots, lang }: { nights: Night[]; spots: number; 
 function TentSheet({
   tent,
   preset,
+  participants,
   lang,
   saving,
   error,
@@ -217,15 +282,24 @@ function TentSheet({
 }: {
   tent?: Tent;
   preset?: Preset;
+  participants: EventParticipant[];
   lang: Lang;
   saving: boolean;
   error: string;
   onClose: () => void;
   onSave: (name: string, data: Record<string, unknown>) => void;
 }) {
+  const currency = useCurrency();
   const initial = tent?.data ?? preset?.data ?? {};
   const [name, setName] = useState(tent?.name ?? preset?.name ?? "");
+  const [kind, setKind] = useState<LodgingKind>(lodgingKind(initial));
   const [spots, setSpots] = useState(numText(initial.totalSeats));
+  const [cost, setCost] = useState(numText(initial.cost));
+  const [payer, setPayer] = useState(payerId(participants, initial.buyerUserId, initial.buyerName));
+  const [inDate, setInDate] = useState(str(initial.checkInDate));
+  const [inTime, setInTime] = useState(str(initial.checkInTime));
+  const [outDate, setOutDate] = useState(str(initial.checkOutDate));
+  const [outTime, setOutTime] = useState(str(initial.checkOutTime));
   const [notes, setNotes] = useState(str(initial.notes));
   const [localError, setLocalError] = useState("");
 
@@ -234,10 +308,23 @@ function TentSheet({
       setLocalError(t("section.nameRequired", lang));
       return;
     }
+    if (inDate && outDate && `${outDate}T${outTime || "23:59"}` < `${inDate}T${inTime || "00:00"}`) {
+      setLocalError(t("lodging.checkOutBeforeIn", lang));
+      return;
+    }
     const count = toNumber(spots);
-    const data = { ...initial, totalSeats: count ? Math.round(count) : undefined, notes: notes.trim() };
-    if (!count) delete data.totalSeats;
-    onSave(name.trim(), compact(data));
+    const data: Record<string, unknown> = {
+      ...initial,
+      kind,
+      totalSeats: count ? Math.round(count) : undefined,
+      cost: toNumber(cost) || undefined,
+      checkInDate: inDate,
+      checkInTime: inTime,
+      checkOutDate: outDate,
+      checkOutTime: outTime,
+      notes: notes.trim(),
+    };
+    onSave(name.trim(), compact(withPayer(data, participants, payer, "buyerUserId", "buyerName", initial)));
   }
 
   return (
@@ -258,7 +345,32 @@ function TentSheet({
           placeholder={t("lodging.namePlaceholder", lang)}
           autoFocus={!tent}
         />
+        <FieldRow label={t("lodging.kind", lang)}>
+          <Segmented
+            size="sm"
+            label={t("lodging.kind", lang)}
+            value={kind}
+            onChange={setKind}
+            options={LODGING_KINDS.map((k) => ({ value: k, label: t(`lodging.kind.${k}` as TranslationKey, lang) }))}
+          />
+        </FieldRow>
         <TextField label={t("lodging.spots", lang)} type="number" value={spots} onChange={setSpots} placeholder="2" />
+      </SheetGroup>
+      <SheetGroup label={t("lodging.priceHint", lang)}>
+        <TextField label={t("lodging.price", lang)} type="number" value={cost} onChange={setCost} placeholder="0" suffix={currency} />
+        <PersonField
+          label={t("lodging.whoPaid", lang)}
+          value={payer}
+          onChange={setPayer}
+          participants={participants}
+          emptyLabel={t("section.nobody", lang).toLowerCase()}
+        />
+      </SheetGroup>
+      <SheetGroup>
+        <TextField label={t("lodging.checkIn", lang)} type="date" value={inDate} onChange={setInDate} />
+        <TextField label={t("lodging.checkInTime", lang)} type="time" value={inTime} onChange={setInTime} />
+        <TextField label={t("lodging.checkOut", lang)} type="date" value={outDate} onChange={setOutDate} />
+        <TextField label={t("lodging.checkOutTime", lang)} type="time" value={outTime} onChange={setOutTime} />
       </SheetGroup>
       <SheetGroup>
         <TextField label={t("transport.notes", lang)} value={notes} onChange={setNotes} placeholder={t("lodging.notesHint", lang)} />
