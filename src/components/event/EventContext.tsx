@@ -40,7 +40,7 @@ export interface EventDetails {
   id: string;
   code: string | null;
   hasPassword: boolean;
-  currency?: string; // BYN, USD или CHF — см. src/lib/currency.ts
+  currency?: string; // BYN, USD, EUR или CHF — см. src/lib/currency.ts
   title: string;
   description: string | null;
   eventTypeId: string | null;

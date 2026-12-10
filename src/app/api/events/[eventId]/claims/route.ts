@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { touchEvent } from "@/lib/activity";
 import { getCurrentUser } from "@/lib/auth";
 import { isParticipant, rejectIfArchived } from "@/lib/event-access";
-import { claimLimit, seatDirection } from "@/lib/seats";
+import { claimLimit, legOf, legsOverlap } from "@/lib/seats";
 import { stayOf, staysOverlap } from "@/lib/lodging";
 
 export async function POST(
@@ -41,23 +41,24 @@ export async function POST(
 
   const itemData = JSON.parse(blockItem.data);
   const limit = claimLimit(blockItem.block.type, claimType, itemData);
-  // В каждую сторону — только один транспорт: чтобы пересесть, сначала «Не поеду» в текущем.
-  const direction = blockItem.block.type === "transport" ? seatDirection(itemData, claimType) : null;
+  // Двумя транспортами одновременно не поехать: чтобы пересесть, сначала «Не поеду» в текущем.
+  const leg = blockItem.block.type === "transport" && claimType === "book_seat" ? legOf(itemData) : null;
   // Ночлег — тоже один за ночь: чтобы переселиться, сначала «Не живу» в текущем.
   const stay = blockItem.block.type === "tent" && claimType === "book_spot" ? stayOf(itemData) : null;
 
   // Проверки и запись — в одной транзакции, иначе двое разом займут последнее место.
   const result = await prisma.$transaction(async (tx) => {
-    if (direction) {
+    if (leg) {
       const mine = await tx.claim.findMany({
         where: {
           userId: user.userId,
+          claimType: "book_seat",
           blockItemId: { not: blockItemId },
           blockItem: { block: { eventId, type: "transport" } },
         },
-        select: { claimType: true, blockItem: { select: { name: true, data: true } } },
+        select: { blockItem: { select: { name: true, data: true } } },
       });
-      const taken = mine.find((c) => seatDirection(JSON.parse(c.blockItem.data), c.claimType) === direction);
+      const taken = mine.find((c) => legsOverlap(legOf(JSON.parse(c.blockItem.data)), leg));
       if (taken) return { busy: taken.blockItem.name };
     }
     if (stay) {
@@ -108,9 +109,8 @@ export async function POST(
     );
   }
   if ("busy" in result) {
-    const where = direction === "back" ? "обратно" : "туда";
     return NextResponse.json(
-      { error: `Вы уже едете ${where}: «${result.busy}». Чтобы пересесть, сначала нажмите там «Не поеду»` },
+      { error: `В это время вы уже едете: «${result.busy}». Чтобы пересесть, сначала нажмите там «Не поеду»` },
       { status: 409 }
     );
   }

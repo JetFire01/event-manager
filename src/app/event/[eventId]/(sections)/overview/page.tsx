@@ -9,7 +9,7 @@ import { ErrorText, Group, Row, SectionHeader } from "@/components/event/Section
 import { useItemActions } from "@/components/event/useItemActions";
 import { Segmented } from "@/components/ui/Segmented";
 import { eventApi } from "@/lib/event-api";
-import { blockTitle, plural, t, useLang } from "@/lib/i18n";
+import { blockTitle, plural, t, useLang, type TranslationKey } from "@/lib/i18n";
 import { sectionHref } from "@/lib/event-sections";
 import { buildOverview, formatDateRange, OverviewData } from "@/lib/overview";
 import { currencyOf } from "@/lib/currency";
@@ -182,6 +182,16 @@ const seats = (s: { taken: number; total: number }, lang: Lang) =>
 
 const joined = (...parts: string[]) => parts.filter(Boolean).join(" · ");
 
+// Подпись «откуда» у расходов и активностей — название раздела, а не старое название блока
+// («Палатки и ночлег» → «Ночлег», «Материалы и оснастка» → «Вещи», «События и мероприятия» → «Активности»).
+const SECTION_OF_BLOCK: Record<string, TranslationKey> = {
+  tent: "section.lodging",
+  equipment: "section.items",
+  activities: "section.activities",
+};
+const source = (type: string, title: string, lang: Lang) =>
+  SECTION_OF_BLOCK[type] ? t(SECTION_OF_BLOCK[type], lang) : blockTitle(type, title, lang);
+
 // Перевод из плана «кто кому» со статусом, как в «Деньгах»: «ждём» или «✓ переведено»;
 // если перевожу я — вместо «ждём» кнопка «Перевёл».
 // Сумма — серая, у правого края, как в остальных строках; статус — колонкой слева от неё.
@@ -275,7 +285,7 @@ function MyGroups({
             <Row
               key={i}
               label={joined(item.name, item.quantity)}
-              sub={joined(blockTitle(item.blockType, item.blockTitle, lang), item.fuel ? t("overview.fuel", lang) : "")}
+              sub={source(item.blockType, item.blockTitle, lang)}
             >
               {item.cost ? fmt(item.cost) : ""}
             </Row>
@@ -286,7 +296,7 @@ function MyGroups({
       {(data.activities.length > 0 || data.otherActivities > 0) && (
         <Group label={t("overview.activities", lang)}>
           {data.activities.map((a, i) => (
-            <Row key={i} label={a.name} sub={blockTitle(a.blockType, a.blockTitle, lang)}>
+            <Row key={i} label={a.name} sub={source(a.blockType, a.blockTitle, lang)}>
               {a.costPerPerson ? fmt(a.costPerPerson) : ""}
             </Row>
           ))}

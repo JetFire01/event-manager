@@ -126,7 +126,7 @@ export default function MoneyPage() {
             >
               <span className="min-w-0">
                 <span className="block text-[15px] text-text-primary break-words">
-                  {e.id.endsWith(":fuel") ? `${t("money.fuel", lang)} · ${e.name}` : e.name}
+                  {e.name}
                 </span>
                 <span className="block text-[13px] text-text-secondary break-words">
                   {expenseSub(e, lang)}
@@ -240,14 +240,6 @@ function expenseSub(e: Expense, lang: Lang): string {
     all: t("money.splitAll", lang),
     drinkers: t("money.splitDrinkers", lang),
     optIn: e.count ? `${t("money.splitOn", lang)} ${people(e.count)}` : t("money.splitNobody", lang),
-    car: e.count ? `${t("money.splitOn", lang)} ${people(e.count)}` : t("money.splitNobody", lang),
-    // «пополам: туда — на 4 участников, обратно — на 3 участников»
-    roundTrip: `${t("money.splitHalves", lang)}: ${[
-      [t("transport.there", lang), e.count],
-      [t("transport.back", lang), e.countBack ?? 0],
-    ]
-      .map(([dir, n]) => `${String(dir).toLowerCase()} — ${n ? `${t("money.splitOnShort", lang)} ${people(Number(n))}` : t("money.nobody", lang)}`)
-      .join(", ")}`,
     none: t("money.splitNone", lang),
   }[e.split];
   return `${payer} · ${split}`;

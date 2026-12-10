@@ -1,7 +1,6 @@
 // Раздел «Деньги»: список расходов и на кого каждый делится — по тем же правилам,
 // что и settle (settlement.ts). Только чтение.
 import { calculateFinances } from "./money.ts";
-import { carFuel } from "./fuel.ts";
 import { hasPayer, SHARED_BY_CLAIM } from "./settlement.ts";
 
 type FinanceEvent = Parameters<typeof calculateFinances>[0];
@@ -10,9 +9,7 @@ export type SplitKind =
   | "byDays" // еда: на всех, кто едет, пропорционально дням
   | "all" // покупные вещи: поровну на всех, кто едет
   | "drinkers" // алкоголь: на тех, кто пьёт этот напиток
-  | "optIn" // активности, пиротехника, плёнка: на записавшихся; ночлег — на живущих
-  | "car" // бензин машины в одну сторону: на записавшихся в машину (fuel.ts)
-  | "roundTrip" // бензин «туда и обратно»: пополам на едущих туда и на едущих обратно
+  | "optIn" // активности, пиротехника, плёнка: на записавшихся; ночлег — на живущих; транспорт — на едущих
   | "none"; // в расчёте ни на кого не делится (в том числе — плательщик не указан)
 
 export interface Expense {
@@ -21,8 +18,7 @@ export interface Expense {
   amount: number;
   payer: string; // ник; "" — плательщик не указан или не едет
   split: SplitKind;
-  count: number; // на скольких делим (для optIn и car; у roundTrip — туда)
-  countBack?: number; // roundTrip: на скольких делим обратную половину
+  count: number; // на скольких делим
 }
 
 function parse(json: string): Record<string, unknown> {
@@ -59,7 +55,7 @@ export function expenses(event: FinanceEvent): Expense[] {
         else if (block.type === "equipment" && data.itemMode === "buy") split = "all";
         else if (block.type === "alcohol") split = "drinkers";
         else if (SHARED_BY_CLAIM[block.type]) {
-          // Активности и ночлег делит settlement.ts: на записавшихся / живущих, кто едет.
+          // Активности, ночлег и транспорт делит settlement.ts: на записавшихся, кто едет.
           const claimType = SHARED_BY_CLAIM[block.type];
           count = new Set(
             item.claims.filter((c) => c.claimType === claimType && going.has(c.user.id)).map((c) => c.user.id)
@@ -71,7 +67,7 @@ export function expenses(event: FinanceEvent): Expense[] {
         }
         if (split === "all" || split === "byDays") count = attendees.length;
         // Никто не указан плательщиком — в расчёт не входит (settle).
-        if (!hasPayer(data, "cost")) {
+        if (!hasPayer(data)) {
           split = "none";
           count = 0;
         }
@@ -84,28 +80,7 @@ export function expenses(event: FinanceEvent): Expense[] {
           count,
         });
       }
-
     }
-  }
-
-  const nickname = new Map(attendees.map((a) => [a.user.id, a.user.nickname]));
-  const fuelPayer = new Set(
-    event.blocks.flatMap((b) => b.items.filter((i) => hasPayer(parse(i.data), "fuel")).map((i) => i.id))
-  );
-  for (const car of carFuel(event)) {
-    if (!fuelPayer.has(car.itemId)) {
-      list.push({ id: `${car.itemId}:fuel`, name: car.name, amount: car.amount, payer: "", split: "none", count: 0 });
-      continue;
-    }
-    list.push({
-      id: `${car.itemId}:fuel`,
-      name: car.name,
-      amount: car.amount,
-      payer: nickname.get(car.driverId) ?? "",
-      split: car.roundTrip ? "roundTrip" : "car",
-      count: car.legs[0].riders.length,
-      ...(car.roundTrip ? { countBack: car.legs[1].riders.length } : {}),
-    });
   }
   return list.sort((a, b) => b.amount - a.amount);
 }

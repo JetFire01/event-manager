@@ -101,7 +101,7 @@ export async function PATCH(
   // Валюту меняет только организатор; суммы не пересчитываются.
   if (body.currency !== undefined) {
     if (!isCurrency(body.currency)) {
-      return NextResponse.json({ error: "Валюта — BYN, USD или CHF" }, { status: 400 });
+      return NextResponse.json({ error: "Валюта — BYN, USD, EUR или CHF" }, { status: 400 });
     }
     const current = await prisma.event.findUnique({ where: { id: eventId }, select: { createdBy: true } });
     if (current?.createdBy !== user.userId) {

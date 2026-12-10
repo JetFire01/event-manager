@@ -724,40 +724,47 @@ describe("ответы после опросника", () => {
     assert.deepEqual(JSON.parse(blocks.find((b) => b.id === block).config), DATES);
   });
 
-  test("транспорт: «Поеду», «Не поеду» и «Доберусь сам» без режима изменения, в каждую сторону — один транспорт", async () => {
+  test("транспорт: «Поеду», «Не поеду» и «Доберусь сам» без режима изменения, в одно время — один транспорт", async () => {
     const event = await annaTrip("Как добираемся");
     const transport = await addBlock(owner, event, "transport");
     const car = await addItem(owner, event, transport, "Нива", {
       transportType: "car",
       totalSeats: 2,
-      fuelBuyerUserId: ownerId,
+      buyerUserId: ownerId,
+      departureDate: "2027-07-01",
+      startTime: "08:00",
+      arrivalTime: "12:00",
     });
-    // Электричка без пассажиров тоже видна в списке.
-    const train = await addItem(owner, event, transport, "Электричка", { transportType: "train" });
+    // Электричка без пассажиров тоже видна; выезжает, пока Нива ещё в пути.
+    const train = await addItem(owner, event, transport, "Электричка", {
+      transportType: "train",
+      departureDate: "2027-07-01",
+      startTime: "09:00",
+    });
     const seats = async () =>
       (await owner.get(event.url)).json.blocks
         .find((b) => b.id === transport)
         .items.flatMap((i) => i.claims.filter((c) => c.claimType === "book_seat").map(() => i.id));
 
-    // Кто платит за бензин, в машину сам не попадает: оба места свободны.
+    // Кто платит за машину, в неё сам не попадает: оба места свободны.
     await withScreen({ client: owner }, async (s) => {
       await s.open(`${event.page}/transport`);
-      await s.waitForText("Нива\n0/2", "Водитель");
+      await s.waitForText("Нива\nМашина\n0/2", "Поезд");
       assert.ok(await s.has("Поеду", "Нива"));
     });
     await withScreen({ client: anna }, async (s) => {
       const disabled = (inside) => s.page.$eval(s.control("Поеду", inside), (b) => b.disabled);
       await s.open(`${event.page}/transport`);
-      await s.waitForText("Другой транспорт · 1", "Электричка");
+      await s.waitForText("Электричка", "Выезд\n1 июля, 09:00", "Прибытие\n12:00");
       await s.press("Поеду", "Электричка");
       await waitFor("место в электричке", async () => (await seats()).includes(train));
-      await s.waitForText("Не поеду", "Туда ты едешь: «Электричка». Чтобы пересесть, сначала нажми там «Не поеду».");
-      // Туда уже едет на электричке — в машину туда не сесть.
+      await s.waitForText("Не поеду", "В это время ты едешь: «Электричка». Чтобы пересесть, сначала нажми там «Не поеду».");
+      // В это время уже едет на электричке — в машину не сесть.
       assert.equal(await disabled("Нива"), true);
       await s.press("Не поеду", "Электричка");
       await waitFor("место освободилось", async () => (await seats()).length === 0);
       await waitFor("машина снова доступна", async () => !(await disabled("Нива")));
-      assert.ok(!(await s.sees("Туда ты едешь")));
+      assert.ok(!(await s.sees("В это время ты едешь")));
 
       await s.press("Поеду", "Нива");
       await waitFor("место в машине", async () => (await seats()).includes(car));
@@ -1320,57 +1327,96 @@ describe("страница тусовки", () => {
     });
   });
 
-  test("транспорт туда-обратно: регистрируем один раз, записываемся в каждую сторону", async () => {
+  test("транспорт: переезд с ценой и «Добавить обратный»", async () => {
     // Присоединяется Аня: у Гоши в этих тестах уже почти исчерпан лимит присоединений.
     const created = await createEvent(owner, { title: "Туда-обратно" });
     assert.equal((await anna.post("/api/events/join", { code: created.code })).status, 201);
     await visited(created, owner, anna);
     const event = { ...created, page: `/event/${created.id}` };
+    const legs = async () =>
+      Object.fromEntries(
+        (await owner.get(event.url)).json.blocks
+          .find((b) => b.type === "transport")
+          .items.map((i) => [i.name, { id: i.id, ...JSON.parse(i.data) }])
+      );
     await withScreen({ client: owner }, async (s) => {
       await s.open(`${event.page}/transport`);
       await s.press("Изменить");
       await s.press("Добавить");
-      await s.waitForText("Новый транспорт", "Сумма за бензин");
-      assert.ok(!(await s.sees("Средняя цена на всех")));
-      assert.ok(!(await s.sees("Водитель платит сам")));
+      await s.waitForText("Новый транспорт", "Самолёт", "Откуда", "Куда", "День выезда", "делится поровну на тех, кто едет");
+      assert.ok(!(await s.sees("Сумма за бензин")));
+      assert.ok(!(await s.has("Добавить обратный")));
       await s.fill(s.hinted("Toyota Hilux"), "Хайлюкс");
-      await s.press("Туда-обратно");
-      await s.waitForText("Обратная дорога", "половина делится на тех, кто едет туда");
-      await s.waitForText("Водитель записывается сам, как все");
-      await s.fill('input[aria-label="Сумма за бензин"]', "90");
+      await s.fill(s.hinted("Минск"), "Минск");
+      await s.fill(s.hinted("Вильнюс"), "Нарочь");
+      // Без дня выезда не сохраняется.
+      await s.press("Добавить", "Новый транспорт");
+      await s.waitForText("Укажите день выезда");
+      await s.fill('input[aria-label="День выезда"]', "2027-07-01");
+      await s.fill('input[aria-label="Время выезда"]', "07:00");
+      await s.fill('input[aria-label="Цена"]', "90");
       await s.page.select('select[aria-label="Кто заплатил"]', ownerId);
       await s.press("Добавить", "Новый транспорт");
       await s.waitForNoText("Новый транспорт");
-      await s.waitForText("туда-обратно");
+      await s.waitForText("Переезды · 1", "Машина · Минск → Нарочь");
 
-      const { blocks } = (await owner.get(event.url)).json;
-      const [car] = blocks.find((b) => b.type === "transport").items;
-      const data = JSON.parse(car.data);
-      assert.equal(data.direction, "both");
-      assert.equal(data.fuelCost, 90);
-      assert.ok(!("sharedFuel" in data) && !("driverPays" in data));
+      // «Добавить обратный» — у сохранённого переезда: откуда и куда меняются местами.
+      await s.press("Изменить", "Хайлюкс");
+      await s.press("Добавить обратный");
+      await s.waitForText("Новый транспорт");
+      assert.equal(await s.value(s.hinted("Минск")), "Нарочь");
+      assert.equal(await s.value(s.hinted("Вильнюс")), "Минск");
+      assert.equal(await s.value('input[aria-label="День выезда"]'), "");
+      assert.equal(await s.value('input[aria-label="Цена"]'), "");
+      await s.fill(s.hinted("Toyota Hilux"), "Обратный рейс");
+      await s.fill('input[aria-label="День выезда"]', "2027-07-08");
+      await s.fill('input[aria-label="Цена"]', "60");
+      await s.page.select('select[aria-label="Кто заплатил"]', ownerId);
+      await s.press("Добавить", "Новый транспорт");
+      await s.waitForNoText("Новый транспорт");
+      await s.waitForText("Переезды · 2");
+
+      const saved = await legs();
+      const { id: there, ...thereData } = saved["Хайлюкс"];
+      assert.deepEqual(thereData, {
+        transportType: "car",
+        startPlace: "Минск",
+        toPlace: "Нарочь",
+        departureDate: "2027-07-01",
+        startTime: "07:00",
+        cost: 90,
+        buyerUserId: ownerId,
+        buyerName: "Owner",
+      });
+      const { id: back, ...backData } = saved["Обратный рейс"];
+      assert.deepEqual(backData, {
+        transportType: "car",
+        startPlace: "Нарочь",
+        toPlace: "Минск",
+        departureDate: "2027-07-08",
+        cost: 60,
+        buyerUserId: ownerId,
+        buyerName: "Owner",
+      });
       // Аня едет только туда.
-      const claim = { blockItemId: car.id, claimType: "book_seat" };
-      assert.equal((await anna.post(`${event.url}/claims`, claim)).status, 200);
+      assert.equal((await anna.post(`${event.url}/claims`, { blockItemId: there, claimType: "book_seat" })).status, 200);
 
       await s.press("Готово");
-      // Водитель в машину сам не попадает: туда едет только Аня, Owner — без места.
-      await waitFor("Аня едет туда", () => s.sees("Хайлюкс\n1/4"), 20_000);
-      await s.waitForText("Без места · 1");
+      await waitFor("Аня едет туда", () => s.sees("Хайлюкс\nМашина\n1/4"), 20_000);
+      await s.waitForText("Маршрут\nМинск → Нарочь", "Цена\n90\u00a0BYN, заплатил Owner · 90\u00a0BYN с человека");
+      // Разные дни — в оба переезда можно.
       await s.press("Поеду", "Хайлюкс");
-      await s.waitForText("Хайлюкс\n2/4");
-      await s.waitForNoText("Без места");
-      await s.press("Обратно");
-      // Обратно никто не записан: оба без места. Owner едет обратно, Аня — нет.
-      await s.waitForText("Хайлюкс\n0/4", "пока никто", "Без места · 2");
-      await s.press("Поеду", "Хайлюкс");
-      await s.waitForText("Хайлюкс\n1/4", "Без места · 1");
+      await s.waitForText("Хайлюкс\nМашина\n2/4");
+      await s.press("Поеду", "Обратный рейс");
+      await s.waitForText("Обратный рейс\nМашина\n1/4");
+      const ids = Object.values(await legs()).map((l) => l.id);
+      assert.deepEqual(ids.sort(), [there, back].sort());
     });
     await withScreen({ client: anna }, async (s) => {
-      // Туда 45 на Owner и Аню, обратно 45 — только Owner.
+      // Туда 90 на Owner и Аню, обратно 60 — только Owner.
       await s.open(`${event.page}/money`);
-      await s.waitForText("Хайлюкс", "пополам: туда — на 2 участников, обратно — на 1 участника", "Аня → Owner");
-      await s.waitForText("22.5");
+      await s.waitForText("Хайлюкс", "Обратный рейс", "Аня → Owner");
+      await s.waitForText("45");
     });
   });
 
@@ -1422,13 +1468,14 @@ describe("страница тусовки", () => {
     const car = await addItem(owner, event, transport, "Нива", {
       transportType: "car",
       totalSeats: 4,
-      fuelBuyerUserId: ownerId,
+      buyerUserId: ownerId,
     });
     const tents = await addBlock(owner, event, "tent");
     const tent = await addItem(owner, event, tents, "Шатёр", { totalSeats: 3 });
     const gear = await addBlock(owner, event, "equipment");
     const pot = await addItem(owner, event, gear, "Котелок", { itemMode: "bring", quantity: "2 шт" });
     await addItem(owner, event, gear, "Топор", { itemMode: "bring" });
+    await addItem(owner, event, gear, "Газ", { itemMode: "buy", buyerUserId: goshaId });
     const food = await addBlock(owner, event, "food");
     await addItem(owner, event, food, "Хлеб", { cost: 12, buyerUserId: goshaId, quantity: "2 батона" });
     for (const [blockItemId, claimType] of [[car, "book_seat"], [tent, "book_spot"], [pot, "bring"]]) {
@@ -1456,7 +1503,7 @@ describe("страница тусовки", () => {
       assert.deepEqual(groups, [
         ["Дорога", [["Еду на", "Нива"], ["С тобой едут", "пока никого · 1 из 4 мест"]]],
         ["Ночлег", [["Шатёр", "1 из 3 мест"]]],
-        ["Расходы", [["Хлеб · 2 батона", "Еда и продукты", "12\u00a0BYN"]]],
+        ["Расходы", [["Газ", "Вещи"], ["Хлеб · 2 батона", "Еда и продукты", "12\u00a0BYN"]]],
         ["Деньги", [["Owner → тебе", "ждём", "6\u00a0BYN"], ["Оплачено тобой", "12\u00a0BYN"], ["Твоя доля расходов", "6\u00a0BYN"]]],
       ]);
 
@@ -1719,16 +1766,16 @@ describe("ночлег", () => {
 
       await s.press("Готово");
       await s.waitForText("Палатки · 1", "Отели · 1", "Апартаменты · 1", "Даты:");
-      const view = await s.text();
-      const groups = ["Палатки · 1", "Отели · 1", "Апартаменты · 1"].map((g) => view.indexOf(g));
-      assert.ok(groups[0] < groups[1] && groups[1] < groups[2], JSON.stringify(groups));
+      // По периодам проживания (по дате заселения, без дат — в конце), внутри — по типам.
+      const headings = await s.page.$$eval("main h3", (list) => list.map((h) => h.innerText));
+      assert.deepEqual(headings, ["6–8 июля", "Апартаменты · 1", "8–10 июля", "Отели · 1", "Без дат", "Палатки · 1"]);
       await s.waitForText("Заселение\n8 июля, 15:00", "Выселение\n10 июля, 11:00", "Цена\n100\u00a0BYN, заплатил Owner");
 
       const options = await s.page.$$eval('select[aria-label="Даты"] option', (list) => list.map((o) => o.textContent));
       assert.deepEqual(options, ["Все даты", "6–8 июля", "8–10 июля"]);
       await s.page.select('select[aria-label="Даты"]', "2027-07-08~2027-07-10");
       await s.waitForNoText("Студия");
-      assert.ok(!(await s.sees("Шатёр")) && !(await s.sees("Палатки · ")));
+      assert.ok(!(await s.sees("Шатёр")) && !(await s.sees("Палатки · ")) && !(await s.sees("Без дат")));
       await s.waitForText("Ibis", "Отели · 1");
       await s.page.select('select[aria-label="Даты"]', "");
       await s.waitForText("Студия", "Шатёр");
@@ -1889,11 +1936,13 @@ describe("шаблоны в тусовке", () => {
       await s.click(choice("Электричка"));
       await s.waitForText("Новый транспорт");
       assert.ok((await s.values(`${modal} input`)).includes("Электричка"));
+      await s.fill('input[aria-label="День выезда"]', "2027-07-01");
       await s.click(submit);
       await closed(s);
       await s.press("Из шаблона");
       await s.click(choice("Шкода Пети"));
       await s.waitForText("Новый транспорт");
+      await s.fill('input[aria-label="День выезда"]', "2027-07-02");
       await s.click(submit);
       await closed(s);
       await s.waitForText("Шкода Пети", "Электричка");

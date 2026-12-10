@@ -30,8 +30,8 @@ export function withPayer(
   data: ItemData,
   people: Person[],
   selectedId: string,
-  idKey: "buyerUserId" | "fuelBuyerUserId",
-  nameKey: "buyerName" | "fuelBuyerName",
+  idKey: "buyerUserId",
+  nameKey: "buyerName",
   initial: ItemData
 ): ItemData {
   const next = { ...data };

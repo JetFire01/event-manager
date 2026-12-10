@@ -42,7 +42,7 @@ function trip() {
       block("transport", [
         item(
           "Шкода",
-          { transportType: "car", totalSeats: 4, fuelBuyerUserId: "o", departureDate: "2026-07-06" },
+          { transportType: "car", totalSeats: 4, buyerUserId: "o", departureDate: "2026-07-06" },
           [["book_seat", gosha], ["book_seat", anna]]
         ),
         item("Поезд", { transportType: "other" }),
@@ -67,7 +67,7 @@ describe("обзор: данные участника", () => {
     assert.deepEqual(data.ride, {
       name: "Шкода",
       driving: false,
-      // Owner платит за бензин, но сам в машину не записан — его тут нет.
+      // Owner платит за машину, но сам в неё не записан — его тут нет.
       companions: ["Аня"],
       seats: { taken: 2, total: 4 },
       departureDate: "2026-07-06",
@@ -76,7 +76,7 @@ describe("обзор: данные участника", () => {
     assert.deepEqual(data.tent, { name: "Палатка Ани", neighbours: ["Аня"], spots: { taken: 2, total: 3 } });
     assert.deepEqual(data.bring, [{ name: "Горелка", quantity: "1 шт" }]);
     assert.deepEqual(data.buy, [
-      { name: "Гречка", blockType: "food", blockTitle: "food", quantity: "3 кг", cost: 30, fuel: false },
+      { name: "Гречка", blockType: "food", blockTitle: "food", quantity: "3 кг", cost: 30 },
     ]);
     assert.deepEqual(data.activities, [
       { name: "Плёнка", blockType: "film", blockTitle: "film", costPerPerson: 10 },
@@ -93,10 +93,10 @@ describe("обзор: данные участника", () => {
     });
   });
 
-  test("водитель видит свою машину, только если записался в неё; бензин — в своих покупках", () => {
+  test("водитель видит свою машину, только если записался в неё; цена — в своих расходах", () => {
     const event = trip();
     const car = event.blocks[1].items[0];
-    car.data = JSON.stringify({ ...JSON.parse(car.data), fuelCost: 60 });
+    car.data = JSON.stringify({ ...JSON.parse(car.data), cost: 60 });
     assert.equal(buildOverview(event, "o").ride, null);
     car.claims.push({ id: "c-owner", claimType: "book_seat", user: owner.user });
     const data = buildOverview(event, "o");
@@ -104,8 +104,8 @@ describe("обзор: данные участника", () => {
     assert.deepEqual(data.ride.companions, ["Гоша", "Аня"]);
     assert.deepEqual(data.ride.seats, { taken: 3, total: 4 });
     assert.deepEqual(
-      data.buy.map((b) => [b.name, b.cost, b.fuel]),
-      [["Шкода", 60, true], ["Плёнка", 20, false]]
+      data.buy.map((b) => [b.name, b.blockType, b.cost]),
+      [["Шкода", "transport", 60], ["Плёнка", "film", 20]]
     );
     assert.equal(data.otherActivities, 2);
   });

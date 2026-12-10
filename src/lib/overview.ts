@@ -2,7 +2,7 @@
 // Только чтение: деньги считает settle (calculateFinances + отмеченные переводы),
 // здесь их лишь раскладываем по строкам.
 import { settle, type TransferRecord } from "./settlement.ts";
-import { carSeats, seatLegs, tentSpots } from "./seats.ts";
+import { legOf, legOrder, tentSpots, transportSeats } from "./seats.ts";
 
 interface Claim {
   claimType: string;
@@ -59,9 +59,9 @@ function isMe(userId: unknown, name: unknown, me: { id: string; nickname: string
 
 export interface OverviewRide {
   name: string;
-  driving: boolean; // записан в машину, за бензин которой платит
+  driving: boolean; // записан в машину, за которую платит
   companions: string[]; // остальные записавшиеся в этот транспорт
-  seats: { taken: number; total: number } | null; // только у машин
+  seats: { taken: number; total: number } | null; // если у транспорта указаны места
   departureDate: string;
 }
 
@@ -77,7 +77,6 @@ export interface OverviewPurchase {
   blockTitle: string;
   quantity: string;
   cost: number;
-  fuel: boolean;
 }
 
 export interface OverviewActivity {
@@ -131,24 +130,22 @@ export function buildOverview(event: OverviewEvent, userId: string): OverviewDat
   const end = day(mine.endDate) || day(config.endDate) || day(event.endDate) || start;
   const dates = start ? { start, end: end < start ? start : end } : null;
 
-  // Дорога: транспорт, куда я записан (водитель — тот, кто платит за бензин, тоже записывается сам).
+  // Дорога: самый ранний переезд, куда я записан (кто платит за машину, тоже записывается сам).
   let ride: OverviewRide | null = null;
-  for (const { item, data } of itemsOf("transport")) {
-    const isCar = data.transportType === "car";
-    const driving = isCar && isMe(data.fuelBuyerUserId, data.fuelBuyerName, me);
-    // У «туда и обратно» своя запись на каждую сторону: берём ту, где есть я.
-    const leg = seatLegs(data).find((l) => claimers(item, l.claimType).some((u) => u.id === me.id));
-    if (!leg) continue;
-    const passengers = claimers(item, leg.claimType);
-    const companions = passengers.filter((u) => u.id !== me.id).map((u) => u.nickname);
+  const myLegs = itemsOf("transport")
+    .filter(({ item }) => claimers(item, "book_seat").some((u) => u.id === me.id))
+    .sort((a, b) => legOrder(legOf(a.data), legOf(b.data)));
+  if (myLegs.length) {
+    const { item, data } = myLegs[0];
+    const passengers = claimers(item, "book_seat");
+    const total = transportSeats(data);
     ride = {
       name: item.name,
-      driving,
-      companions,
-      seats: isCar ? { taken: passengers.length, total: carSeats(data) } : null,
-      departureDate: day(leg.date),
+      driving: data.transportType === "car" && isMe(data.buyerUserId, data.buyerName, me),
+      companions: passengers.filter((u) => u.id !== me.id).map((u) => u.nickname),
+      seats: total ? { taken: passengers.length, total } : null,
+      departureDate: legOf(data).date,
     };
-    break;
   }
   const selfTravel = !ride && answer("transport").mode === "self";
 
@@ -174,10 +171,7 @@ export function buildOverview(event: OverviewEvent, userId: string): OverviewDat
       const data = parse(item.data);
       const base = { name: item.name, blockType: block.type, blockTitle: block.title };
       if (isMe(data.buyerUserId, data.buyerName, me)) {
-        buy.push({ ...base, quantity: str(data.quantity), cost: num(data.cost), fuel: false });
-      }
-      if (num(data.fuelCost) && isMe(data.fuelBuyerUserId, data.fuelBuyerName, me)) {
-        buy.push({ ...base, quantity: "", cost: num(data.fuelCost), fuel: true });
+        buy.push({ ...base, quantity: str(data.quantity), cost: num(data.cost) });
       }
     }
   }

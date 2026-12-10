@@ -50,6 +50,12 @@ const GROUP_KEYS: Record<LodgingKind, TranslationKey> = {
 };
 const byKind = (list: Tent[]) =>
   LODGING_KINDS.map((kind) => ({ kind, items: list.filter((x) => x.kind === kind) })).filter((g) => g.items.length);
+// Просмотр: ночлеги по периодам проживания («1–7 июня», по дате заселения), внутри — по типам. Ночлеги без
+// дат — в конце, «Без дат»; если дат нет ни у одного, заголовка с датами нет совсем.
+const byPeriod = (list: Tent[]) => {
+  const periods = [...new Set(list.map((x) => x.period))].sort((a, b) => (!a ? 1 : !b ? -1 : a.localeCompare(b)));
+  return periods.map((period) => ({ period, items: list.filter((x) => x.period === period) }));
+};
 
 export default function LodgingPage() {
   const { lang } = useLang();
@@ -221,46 +227,55 @@ export default function LodgingPage() {
         </NoticeBar>
       )}
 
-      {byKind(shown).map(({ kind, items }) => (
-        <Fragment key={kind}>
-          <GroupLabel>{`${t(GROUP_KEYS[kind], lang)} · ${items.length}`}</GroupLabel>
-          {items.map((tent) => {
-            const full = tent.people.length >= tent.spots;
-            const payer = payerName(event.participants, tent.data.buyerUserId, tent.data.buyerName);
-            const price = tent.cost
-              ? [
-                  payer ? `${fmt(tent.cost)}, ${t("lodging.paidBy", lang)} ${payer}` : fmt(tent.cost),
-                  tent.people.length ? `${fmt(tent.cost / tent.people.length)} ${t("lodging.perPerson", lang)}` : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")
-              : "";
-            const checkIn = whenText(tent.checkInDate, tent.checkInTime, lang);
-            const checkOut = whenText(tent.checkOutDate, tent.checkOutTime, lang);
-            return (
-              <ItemCard
-                key={tent.id}
-                title={tent.name}
-                badge={
-                  <Pill tone={full ? "positive" : "neutral"}>
-                    {`${tent.people.length}/${tent.spots}`}
-                    {full && ` · ${t("transport.full", lang)}`}
-                  </Pill>
-                }
-              >
-                {checkIn && <Row label={t("lodging.checkIn", lang)}>{checkIn}</Row>}
-                {checkOut && <Row label={t("lodging.checkOut", lang)}>{checkOut}</Row>}
-                <ActionRow
-                  label={t("lodging.living", lang)}
-                  sub={tent.people.map((p) => p.nickname).join(", ") || t("transport.nobodyYet", lang)}
-                >
-                  {stayButton(tent)}
-                </ActionRow>
-                {price && <Row label={t("lodging.price", lang)}>{price}</Row>}
-                {tent.notes && <Row label={t("lodging.note", lang)}>{tent.notes}</Row>}
-              </ItemCard>
-            );
-          })}
+      {byPeriod(shown).map(({ period: stay, items: inPeriod }) => (
+        <Fragment key={stay || "none"}>
+          {(stay || view.periods.length > 0) && (
+            <h3 className="mt-5 mx-5 text-[17px] font-semibold text-text-primary">
+              {stay ? periodText(stay, lang) : t("lodging.noDates", lang)}
+            </h3>
+          )}
+          {byKind(inPeriod).map(({ kind, items }) => (
+            <Fragment key={kind}>
+              <GroupLabel>{`${t(GROUP_KEYS[kind], lang)} · ${items.length}`}</GroupLabel>
+              {items.map((tent) => {
+                const full = tent.people.length >= tent.spots;
+                const payer = payerName(event.participants, tent.data.buyerUserId, tent.data.buyerName);
+                const price = tent.cost
+                  ? [
+                      payer ? `${fmt(tent.cost)}, ${t("lodging.paidBy", lang)} ${payer}` : fmt(tent.cost),
+                      tent.people.length ? `${fmt(tent.cost / tent.people.length)} ${t("lodging.perPerson", lang)}` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : "";
+                const checkIn = whenText(tent.checkInDate, tent.checkInTime, lang);
+                const checkOut = whenText(tent.checkOutDate, tent.checkOutTime, lang);
+                return (
+                  <ItemCard
+                    key={tent.id}
+                    title={tent.name}
+                    badge={
+                      <Pill tone={full ? "positive" : "neutral"}>
+                        {`${tent.people.length}/${tent.spots}`}
+                        {full && ` · ${t("transport.full", lang)}`}
+                      </Pill>
+                    }
+                  >
+                    {checkIn && <Row label={t("lodging.checkIn", lang)}>{checkIn}</Row>}
+                    {checkOut && <Row label={t("lodging.checkOut", lang)}>{checkOut}</Row>}
+                    <ActionRow
+                      label={t("lodging.living", lang)}
+                      sub={tent.people.map((p) => p.nickname).join(", ") || t("transport.nobodyYet", lang)}
+                    >
+                      {stayButton(tent)}
+                    </ActionRow>
+                    {price && <Row label={t("lodging.price", lang)}>{price}</Row>}
+                    {tent.notes && <Row label={t("lodging.note", lang)}>{tent.notes}</Row>}
+                  </ItemCard>
+                );
+              })}
+            </Fragment>
+          ))}
         </Fragment>
       ))}
       {view.tents.length === 0 && <EmptyCard>{t("lodging.empty", lang)}</EmptyCard>}

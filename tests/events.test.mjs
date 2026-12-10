@@ -229,10 +229,12 @@ test("создатель удаляет тусовку", async () => {
   assert.deepEqual((await anna.get("/api/events")).json, []);
 });
 
-test("валюта: по умолчанию BYN, выбирается при создании, менять может только организатор", async () => {
+test("валюта: по умолчанию BYN, есть EUR, выбирается при создании, менять может только организатор", async () => {
   const plain = await createEvent(owner, { title: "Без валюты" });
   assert.equal((await owner.get(plain.url)).json.currency, "BYN");
-  assert.equal((await owner.post("/api/events", { title: "Евро", currency: "EUR" })).status, 400);
+  assert.equal((await owner.post("/api/events", { title: "Рубли", currency: "RUB" })).status, 400);
+  const eur = await createEvent(owner, { title: "Евро", currency: "EUR" });
+  assert.equal((await owner.get(eur.url)).json.currency, "EUR");
   const usd = await createEvent(owner, { title: "В долларах", currency: "USD" });
   assert.equal((await owner.get(usd.url)).json.currency, "USD");
 

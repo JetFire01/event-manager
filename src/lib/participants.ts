@@ -42,7 +42,7 @@ export async function removeParticipant(eventId: string, userId: string): Promis
   const paid = items
     .filter(({ data }) => {
       const d = parse(data);
-      return isPayer(d.buyerUserId, d.buyerName) || isPayer(d.fuelBuyerUserId, d.fuelBuyerName);
+      return isPayer(d.buyerUserId, d.buyerName);
     })
     .map((i) => i.name);
   if (paid.length || transfers) return { ok: false, reason: "paid", items: paid };

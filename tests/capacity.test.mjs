@@ -65,7 +65,7 @@ test("все места в машине — для записавшихся: в�
   const id = await addItem(owner, event, transport, "Машина", {
     transportType: "car",
     totalSeats: 2,
-    fuelBuyerUserId: (await owner.me()).userId,
+    buyerUserId: (await owner.me()).userId,
   });
   assert.deepEqual(await claimsOf(id), []);
   const statuses = [];
@@ -138,47 +138,45 @@ test("автобус без ограничения мест", async () => {
   for (const user of users) assert.equal((await claim(user, id, "book_seat")).status, 200);
 });
 
-test("туда-обратно: места туда и обратно считаются отдельно", async () => {
-  const id = await addItem(owner, event, transport, "Машина", { transportType: "car", totalSeats: 1, direction: "both" });
-  const [, anna, gosha] = users;
-  assert.equal((await claim(anna, id, "book_seat")).status, 200);
-  assert.equal((await claim(gosha, id, "book_seat")).status, 409);
-  assert.equal((await claim(gosha, id, "book_seat_back")).status, 200);
-  assert.equal((await claim(owner, id, "book_seat_back")).status, 409);
-});
-
-test("в каждую сторону — только один транспорт", async () => {
+test("в одно время — только один транспорт", async () => {
   const [, anna] = users;
-  const train = await addItem(owner, event, transport, "Электричка", { transportType: "other" });
-  const there = await addItem(owner, event, transport, "Нива", { transportType: "car", totalSeats: 4 });
-  const back = await addItem(owner, event, transport, "Автобус", { transportType: "other", direction: "back" });
-  const both = await addItem(owner, event, transport, "Хайлюкс", { transportType: "car", direction: "both" });
+  const leg = (name, data) => addItem(owner, event, transport, name, { transportType: "other", ...data });
+  const train = await leg("Электричка", { departureDate: "2027-07-01", startTime: "08:00", arrivalTime: "12:00" });
+  const car = await leg("Нива", { transportType: "car", departureDate: "2027-07-01", startTime: "10:00" });
+  const bus = await leg("Автобус", { departureDate: "2027-07-01", startTime: "13:00" });
+  const plane = await leg("Самолёт", { departureDate: "2027-07-05" });
+  const undated = await leg("Хайлюкс", { transportType: "car" });
 
   const first = await claim(anna, train, "book_seat");
   assert.equal(first.status, 200);
-  // Туда Аня уже едет на электричке: ни машина, ни «туда» у «туда-обратно» не дадут.
-  for (const [id, type] of [[there, "book_seat"], [both, "book_seat"]]) {
-    const r = await claim(anna, id, type);
+  // Машина выезжает, пока Аня ещё в электричке; транспорт без даты пересекается со всем.
+  for (const id of [car, undated]) {
+    const r = await claim(anna, id, "book_seat");
     assert.equal(r.status, 409);
-    assert.match(r.json.error, /Вы уже едете туда: «Электричка»/);
+    assert.match(r.json.error, /В это время вы уже едете: «Электричка»/);
   }
-  // Обратно — можно, но тоже только в одном.
-  assert.equal((await claim(anna, both, "book_seat_back")).status, 200);
-  const busy = await claim(anna, back, "book_seat");
-  assert.equal(busy.status, 409);
-  assert.match(busy.json.error, /Вы уже едете обратно: «Хайлюкс»/);
+  // После прибытия и в другой день — можно.
+  assert.equal((await claim(anna, bus, "book_seat")).status, 200);
+  assert.equal((await claim(anna, plane, "book_seat")).status, 200);
   // Повторная запись в свой же транспорт — не ошибка.
   assert.equal((await claim(anna, train, "book_seat")).status, 200);
 
-  // Отказалась от электрички — можно пересесть.
+  // Отказалась от электрички — можно пересесть в машину.
   await anna.del(`${event.url}/claims?claimId=${first.json.id}`);
-  assert.equal((await claim(anna, both, "book_seat")).status, 200);
-  assert.deepEqual(
-    (await claimsOf(both)).map((c) => c.claimType).sort(),
-    ["book_seat", "book_seat_back"]
-  );
+  assert.equal((await claim(anna, car, "book_seat")).status, 200);
   // У других людей свой выбор.
   assert.equal((await claim(owner, train, "book_seat")).status, 200);
+});
+
+test("переезды в один день: без времени — весь день, со временем — момент выезда", async () => {
+  const [, anna] = users;
+  const leg = (name, data) => addItem(owner, event, transport, name, { transportType: "other", ...data });
+  const morning = await leg("Утренний", { departureDate: "2027-08-01", startTime: "09:00" });
+  const evening = await leg("Вечерний", { departureDate: "2027-08-01", startTime: "19:00" });
+  const someTime = await leg("Когда-то", { departureDate: "2027-08-01" });
+  assert.equal((await claim(anna, morning, "book_seat")).status, 200);
+  assert.equal((await claim(anna, evening, "book_seat")).status, 200);
+  assert.equal((await claim(anna, someTime, "book_seat")).status, 409);
 });
 
 describe("миграция: водителей записывают в их машины", () => {
@@ -248,6 +246,77 @@ describe("миграция: водителей записывают в их ма
         ]
       );
       assert.ok(rows.every((r) => r.data === "{}"));
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("миграция: «туда и обратно» — два переезда, бензин — цена", () => {
+  const migrations = new URL("../prisma/migrations/", import.meta.url).pathname;
+  const NAME = "20261210100000_transport_legs";
+  const sql = (name) => readFileSync(join(migrations, name, "migration.sql"), "utf8");
+
+  test("обратный переезд, записи, половины бензина и старые поля", async () => {
+    const dir = mkdtempSync(join(process.env.TUSOVKA_TEST_DIR, "migration-"));
+    const db = createClient({ url: `file:${join(dir, "old.db")}` });
+    try {
+      const earlier = readdirSync(migrations).filter((m) => /^\d/.test(m) && m < NAME).sort();
+      for (const m of earlier) await db.executeMultiple(sql(m));
+
+      const at = "2026-12-01T00:00:00.000+00:00";
+      const run = (text, ...args) => db.execute({ sql: text, args });
+      for (const u of ["petya", "vasya"]) await run(`INSERT INTO "User" ("id", "nickname") VALUES (?, ?)`, u, u);
+      await run(`INSERT INTO "Event" ("id", "title", "createdBy", "updatedAt") VALUES ('e1', 'e1', 'petya', ?)`, at);
+      await run(`INSERT INTO "Block" ("id", "eventId", "type", "title", "config", "sortOrder", "updatedAt")
+                 VALUES ('t', 'e1', 'transport', 'Транспорт', '{}', 0, ?)`, at);
+      await run(`INSERT INTO "Block" ("id", "eventId", "type", "title", "config", "sortOrder", "updatedAt")
+                 VALUES ('a', 'e1', 'activities', 'Активности', '{}', 1, ?)`, at);
+      const item = (id, blockId, data) =>
+        run(`INSERT INTO "BlockItem" ("id", "blockId", "name", "data", "sortOrder", "updatedAt") VALUES (?, ?, ?, ?, 0, ?)`,
+          id, blockId, id, JSON.stringify(data), at);
+      await item("hilux", "t", {
+        transportType: "car", direction: "both", totalSeats: 4, startPlace: "Минск", departureDate: "2027-07-01",
+        startTime: "07:00", backDate: "2027-07-08", backTime: "10:00", backPlace: "Нарочь",
+        fuelCost: 100.05, fuelBuyerUserId: "petya", fuelBuyerName: "petya", sharedFuel: true, driverPays: false,
+      });
+      await item("niva", "t", { transportType: "car", direction: "back", departureDate: "2027-07-08", fuelCost: 50, fuelBuyerUserId: "vasya" });
+      await item("train", "t", { transportType: "other", direction: "there", cost: 30, buyerUserId: "vasya" });
+      await item("kayak", "a", { direction: "both", fuelCost: 10 });
+      const claim = (id, itemId, userId, claimType) =>
+        run(`INSERT INTO "Claim" ("id", "blockItemId", "userId", "claimType", "updatedAt") VALUES (?, ?, ?, ?, ?)`,
+          id, itemId, userId, claimType, at);
+      await claim("c1", "hilux", "petya", "book_seat");
+      await claim("c2", "hilux", "petya", "book_seat_back");
+      await claim("c3", "hilux", "vasya", "book_seat_back");
+      await claim("c4", "niva", "petya", "book_seat_back");
+
+      await db.executeMultiple(sql(NAME));
+
+      const data = async (id) =>
+        JSON.parse((await db.execute({ sql: `SELECT "data" FROM "BlockItem" WHERE "id" = ?`, args: [id] })).rows[0].data);
+      assert.deepEqual(await data("hilux"), {
+        transportType: "car", totalSeats: 4, startPlace: "Минск", departureDate: "2027-07-01", startTime: "07:00",
+        toPlace: "Нарочь", cost: 50.03, buyerUserId: "petya", buyerName: "petya",
+      });
+      assert.deepEqual(await data("hilux_back"), {
+        transportType: "car", totalSeats: 4, startPlace: "Нарочь", departureDate: "2027-07-08", startTime: "10:00",
+        toPlace: "Минск", cost: 50.02, buyerUserId: "petya", buyerName: "petya",
+      });
+      assert.deepEqual(await data("niva"), { transportType: "car", departureDate: "2027-07-08", cost: 50, buyerUserId: "vasya" });
+      assert.deepEqual(await data("train"), { transportType: "other", cost: 30, buyerUserId: "vasya" });
+      // Другие разделы не трогаются.
+      assert.deepEqual(await data("kayak"), { direction: "both", fuelCost: 10 });
+
+      const rows = (await db.execute(`SELECT "id", "blockItemId", "userId", "claimType" FROM "Claim" ORDER BY "id"`)).rows;
+      assert.deepEqual(
+        rows.map((r) => [r.id, r.blockItemId, r.userId, r.claimType]),
+        [
+          ["c1", "hilux", "petya", "book_seat"],
+          ["c2", "hilux_back", "petya", "book_seat"],
+          ["c3", "hilux_back", "vasya", "book_seat"],
+        ]
+      );
     } finally {
       db.close();
     }

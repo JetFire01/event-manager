@@ -1,7 +1,7 @@
 import { formatAmount } from "./overview.ts";
 
 // Валюта тусовки — только обозначение у сумм, курсов и пересчёта нет.
-export const CURRENCIES = ["BYN", "USD", "CHF"] as const;
+export const CURRENCIES = ["BYN", "USD", "EUR", "CHF"] as const;
 export type Currency = (typeof CURRENCIES)[number];
 export const DEFAULT_CURRENCY: Currency = "BYN";
 

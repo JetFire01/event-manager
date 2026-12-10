@@ -116,70 +116,55 @@ describe("покупки для активностей", () => {
   });
 });
 
-describe("бензин", () => {
+describe("цена переезда", () => {
   const people = ["Я", "Петя", "Ваня", "Женя", "Вика", "Катя", "Таня"].map((name) => person(name, name));
   const [me, petya, vanya, zhenya, vika, katya, tanya] = people;
-  const car = (data, claims) => item("Toyota Hilux", { transportType: "car", fuelBuyerUserId: "Я", ...data }, claims);
+  const leg = (data, riders) => item("Toyota Hilux", { transportType: "car", buyerUserId: "Я", ...data }, riders.map((p) => ["book_seat", p]));
   const balances = (plan) => Object.fromEntries(plan.people.map((p) => [p.userId, p.balance]));
+  const shares = (event) => expenses(event).map((e) => [e.split, e.count]);
 
-  test("туда-обратно: половина на едущих туда, половина — на едущих обратно, водитель записан в обе стороны", () => {
+  test("туда и обратно — два переезда: каждая цена делится на своих едущих", () => {
     const event = {
       participants: people,
       blocks: [
         block("transport", [
-          car({ direction: "both", fuelCost: 4000 }, [
-            ["book_seat", me],
-            ["book_seat_back", me],
-            ["book_seat", petya],
-            ["book_seat", vanya],
-            ["book_seat", zhenya],
-            ["book_seat_back", vika],
-            ["book_seat_back", katya],
-            ["book_seat_back", tanya],
-          ]),
+          leg({ cost: 2000 }, [me, petya, vanya, zhenya]),
+          leg({ cost: 2000 }, [me, vika, katya, tanya]),
         ]),
       ],
     };
     const plan = settle(event);
-    // 2000 туда на четверых и 2000 обратно на четверых: водителю 500 + 500.
+    // 2000 туда на четверых и 2000 обратно на четверых: заплативший тоже едет, его доля 500 + 500.
     assert.deepEqual(balances(plan), { Я: 3000, Петя: -500, Ваня: -500, Женя: -500, Вика: -500, Катя: -500, Таня: -500 });
     assert.equal(plan.unallocated, 0);
-    const [fuel] = expenses(event);
-    assert.deepEqual([fuel.split, fuel.count, fuel.countBack, fuel.payer], ["roundTrip", 4, 4, "Я"]);
+    assert.deepEqual(shares(event), [["optIn", 4], ["optIn", 4]]);
   });
 
-  test("в одну сторону: на всех записавшихся вместе с водителем, старые отметки не влияют", () => {
-    for (const old of [{}, { sharedFuel: true }, { driverPays: false }, { driverPays: true, sharedFuel: true }]) {
+  test("старые поля бензина и отметки не влияют", () => {
+    for (const old of [{}, { sharedFuel: true }, { driverPays: false }, { fuelCost: 90, fuelBuyerUserId: "Петя" }]) {
       const event = {
         participants: [me, petya, vanya],
-        blocks: [
-          block("transport", [
-            car({ fuelCost: 60, ...old }, [["book_seat", me], ["book_seat", petya], ["book_seat", vanya]]),
-          ]),
-        ],
+        blocks: [block("transport", [leg({ cost: 60, ...old }, [me, petya, vanya])])],
       };
       assert.deepEqual(balances(settle(event)), { Я: 40, Петя: -20, Ваня: -20 }, JSON.stringify(old));
-      const [fuel] = expenses(event);
-      assert.deepEqual([fuel.split, fuel.count, fuel.countBack], ["car", 3, undefined]);
+      assert.deepEqual(shares(event), [["optIn", 3]]);
     }
+    // Бензин без цены — не расход (миграция 20261210100000_transport_legs перенесла его в цену).
+    const legacy = { participants: [me, petya], blocks: [block("transport", [leg({ fuelCost: 60 }, [me, petya])])] };
+    assert.deepEqual(balances(settle(legacy)), { Я: 0, Петя: 0 });
   });
 
-  test("копейки не теряются; не едущие и чужие заявки не считаются", () => {
+  test("копейки не теряются; не едущие не считаются", () => {
     const notGoing = person("Лёша", "Лёша", "no");
     const event = {
       participants: [me, petya, notGoing],
       blocks: [
         block("transport", [
-          // 100,01: туда 50,01 на водителя и Петю (копейка — водителю, он записан первым),
-          // обратно 50 — только водителю (Лёша не едет; запись «обратно» у машины
-          // в одну сторону не считается). Водитель: заплатил 110,01, доля 25,01 + 50 + 10.
-          car({ direction: "both", fuelCost: 100.01 }, [
-            ["book_seat", me],
-            ["book_seat", petya],
-            ["book_seat_back", me],
-            ["book_seat_back", notGoing],
-          ]),
-          car({ direction: "there", fuelCost: 10 }, [["book_seat", me], ["book_seat_back", petya]]),
+          // 50,01 на меня и Петю (копейка — мне, я записан первым), 50 — только мне (Лёша не едет),
+          // 10 — только мне. Заплатил 110,01, доля 25,01 + 50 + 10.
+          leg({ cost: 50.01 }, [me, petya]),
+          leg({ cost: 50 }, [me, notGoing]),
+          leg({ cost: 10 }, [me]),
         ]),
       ],
     };
@@ -188,46 +173,36 @@ describe("бензин", () => {
     assert.equal(plan.unallocated, 0);
   });
 
-  test("кто платил за бензин, но не записался в машину, доли не платит", () => {
+  test("кто заплатил, но не едет, доли не платит; никто не едет — не распределено", () => {
     const event = {
       participants: [me, petya, vanya],
-      blocks: [
-        block("transport", [
-          car({ fuelCost: 60 }, [["book_seat", petya], ["book_seat", vanya]]),
-          // Туда-обратно: туда записан только Петя, обратно никто — половина не распределена.
-          car({ direction: "both", fuelCost: 20 }, [["book_seat", petya]]),
-        ]),
-      ],
+      blocks: [block("transport", [leg({ cost: 60 }, [petya, vanya]), leg({ cost: 10 }, [petya]), leg({ cost: 10 }, [])])],
     };
     const plan = settle(event);
     assert.deepEqual(balances(plan), { Я: 80, Петя: -40, Ваня: -30 });
     assert.equal(plan.unallocated, 10);
-    assert.deepEqual(
-      expenses(event).map((e) => [e.split, e.count, e.countBack]),
-      [["car", 2, undefined], ["roundTrip", 1, 0]]
-    );
+    assert.deepEqual(shares(event), [["optIn", 2], ["optIn", 1], ["optIn", 0]]);
   });
 
-  test("кто платил за бензин, не указано — бензин в расчёт не входит", () => {
+  test("кто заплатил, не указано — цена в расчёт не входит", () => {
     const event = {
       participants: [me, petya],
-      blocks: [block("transport", [car({ direction: "both", fuelCost: 80, fuelBuyerUserId: undefined }, [["book_seat", petya]])])],
+      blocks: [block("transport", [leg({ cost: 80, buyerUserId: undefined }, [petya])])],
     };
     const plan = settle(event);
     assert.deepEqual(balances(plan), { Я: 0, Петя: 0 });
     assert.equal(plan.unallocated, 0);
     assert.equal(plan.totalSpent, 0);
-    const [fuel] = expenses(event);
-    assert.deepEqual([fuel.amount, fuel.payer, fuel.split, fuel.count], [80, "", "none", 0]);
+    const [ride] = expenses(event);
+    assert.deepEqual([ride.amount, ride.payer, ride.split, ride.count], [80, "", "none", 0]);
   });
 
-  test("бензин округляется один раз, в копейках: балансы сходятся до копейки", () => {
+  test("цена округляется один раз, в копейках: балансы сходятся до копейки", () => {
     // 100,01 на троих по порядку записи: Петя 33,34, Ваня 33,34, Я 33,33; еда 0,03 — по 0,01.
-    // Раньше money.ts округлял бензин отдельно от остального, и баланс мог уйти на 0,01.
     const event = {
       participants: [me, petya, vanya],
       blocks: [
-        block("transport", [car({ fuelCost: 100.01 }, [["book_seat", petya], ["book_seat", vanya], ["book_seat", me]])]),
+        block("transport", [leg({ cost: 100.01 }, [petya, vanya, me])]),
         block("food", [item("Гречка", { cost: 0.03, buyerUserId: "Петя" })]),
       ],
     };
@@ -249,7 +224,7 @@ describe("список расходов", () => {
         item("Горелка", { itemMode: "bring", cost: 5, buyerUserId: "l" }),
       ]),
       block("transport", [
-        item("Шкода", { transportType: "car", fuelCost: 60, fuelBuyerUserId: "o", driverPays: true }, [
+        item("Шкода", { transportType: "car", cost: 60, buyerUserId: "o" }, [
           ["book_seat", owner],
           ["book_seat", gosha],
           ["book_seat", anna],
@@ -260,7 +235,7 @@ describe("список расходов", () => {
     assert.deepEqual(
       expenses(event).map((e) => [e.name, e.amount, e.payer, e.split, e.count]),
       [
-        ["Шкода", 60, "Owner", "car", 3],
+        ["Шкода", 60, "Owner", "optIn", 3],
         ["Рафтинг", 40, "Аня", "optIn", 1],
         ["Гречка", 30, "Гоша", "byDays", 3],
         ["Плёнка", 20, "Owner", "optIn", 2],

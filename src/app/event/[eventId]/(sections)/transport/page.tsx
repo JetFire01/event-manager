@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { EventParticipant, useEventDetails, useMoney, useCurrency } from "@/components/event/EventContext";
 import {
@@ -22,20 +22,35 @@ import { useItemActions } from "@/components/event/useItemActions";
 import { TemplatePicker, useDirectory, type TemplatePreset } from "@/components/event/TemplatePicker";
 import { transportSummary, type TransportTemplateData } from "@/lib/template-summary";
 import { Segmented } from "@/components/ui/Segmented";
-import { Sheet, SheetGroup } from "@/components/ui/Sheet";
-import { plural, t, useLang } from "@/lib/i18n";
+import { Sheet, SheetGroup, SheetRow } from "@/components/ui/Sheet";
+import { plural, t, useLang, type TranslationKey } from "@/lib/i18n";
 import { formatDateRange } from "@/lib/overview";
-import { buildTransport, Direction, transportItems, Vehicle, vehicles } from "@/lib/transport";
+import { legOf, legsOverlap } from "@/lib/seats";
+import { buildTransport, TRANSPORT_TYPES, transportType, vehicles, type TransportType, type Vehicle } from "@/lib/transport";
 import { eventApi, parseJson, saveMyResponse } from "@/lib/event-api";
-import { compact, num, numText, payerId, payerName, str, toNumber, withPayer } from "@/lib/items";
+import { compact, numText, payerId, str, toNumber, withPayer } from "@/lib/items";
 
 type Lang = "ru" | "en";
 
 const dateText = (date: string, lang: Lang) => (date ? formatDateRange(date, date, lang) : "");
 const joined = (...parts: string[]) => parts.filter(Boolean).join(" · ");
-const when = (v: Vehicle, lang: Lang) => [dateText(v.date, lang), v.time].filter(Boolean).join(", ");
-const backWhen = (v: Vehicle, lang: Lang) =>
-  [dateText(str(v.data.backDate), lang), str(v.data.backTime)].filter(Boolean).join(", ");
+const whenText = (date: string, time: string, lang: Lang) => [dateText(date, lang), time].filter(Boolean).join(", ");
+const route = (v: Vehicle) => [v.from, v.to].filter(Boolean).join(" → ");
+const kindLabel = (type: TransportType, lang: Lang) => t(`transport.kind.${type}` as TranslationKey, lang);
+
+// Старые поля: направление, обратная дорога и бензин (миграция 20261210100000_transport_legs
+// разложила их по отдельным переездам) — при сохранении убираем, если вдруг остались.
+const LEGACY_KEYS = [
+  "direction",
+  "backDate",
+  "backTime",
+  "backPlace",
+  "fuelCost",
+  "fuelBuyerUserId",
+  "fuelBuyerName",
+  "sharedFuel",
+  "driverPays",
+];
 
 export default function TransportPage() {
   const fmt = useMoney();
@@ -43,9 +58,8 @@ export default function TransportPage() {
   const { event } = useEventDetails();
   const { user } = useAuth();
   const [editing, setEditing] = useState(false);
-  const [direction, setDirection] = useState<Direction>("there");
   const [date, setDate] = useState("");
-  const [sheet, setSheet] = useState<{ vehicle?: Vehicle; preset?: TemplatePreset } | null>(null);
+  const [sheet, setSheet] = useState<{ vehicle?: Vehicle; preset?: TemplatePreset; key: number } | null>(null);
   const [picking, setPicking] = useState(false);
   const directory = useDirectory<TransportTemplateData>("/api/transport-templates", editing);
   const actions = useItemActions();
@@ -53,9 +67,13 @@ export default function TransportPage() {
   if (!event) return <SectionHeader title={title} />;
 
   const block = event.blocks.find((b) => b.type === "transport");
+  const openSheet = (next: { vehicle?: Vehicle; preset?: TemplatePreset }) => {
+    actions.setError("");
+    setSheet({ ...next, key: Date.now() });
+  };
   const sheetEl = sheet && block && (
     <VehicleSheet
-      key={sheet.vehicle?.id ?? "new"}
+      key={sheet.key}
       vehicle={sheet.vehicle}
       preset={sheet.preset}
       participants={event.participants}
@@ -69,41 +87,37 @@ export default function TransportPage() {
       onSave={async (name, data) => {
         if (await actions.save(block.id, sheet.vehicle?.id, name, data)) setSheet(null);
       }}
+      onAddBack={(preset) => openSheet({ preset })}
     />
   );
 
   if (editing) {
-    const all = transportItems(event);
-    const list = (items: Vehicle[]) =>
-      items.map((v) => (
-        <EditRow
-          key={v.id}
-          label={v.name}
-          sub={editSummary(v, lang, event.participants, fmt)}
-          onEdit={() => {
-            actions.setError("");
-            setSheet({ vehicle: v });
-          }}
-          onDelete={() => block && actions.remove(block.id, v.id, v.name)}
-        />
-      ));
-    const cars = all.filter((v) => v.isCar);
-    const others = all.filter((v) => !v.isCar);
+    const all = vehicles(event);
     return (
       <>
         <SectionHeader
           title={title}
           editing
           onFromTemplate={block && directory?.length ? () => setPicking(true) : undefined}
-          onAdd={block ? () => setSheet({}) : undefined}
+          onAdd={block ? () => openSheet({}) : undefined}
           onDone={() => setEditing(false)}
         />
         {!sheet && actions.error && <ErrorText>{actions.error}</ErrorText>}
-        {cars.length > 0 && <Group label={`${t("transport.cars", lang)} · ${cars.length}`}>{list(cars)}</Group>}
-        {others.length > 0 && (
-          <Group label={`${t("transport.others", lang)} · ${others.length}`}>{list(others)}</Group>
+        {all.length > 0 ? (
+          <Group label={`${t("transport.legs", lang)} · ${all.length}`}>
+            {all.map((v) => (
+              <EditRow
+                key={v.id}
+                label={v.name}
+                sub={editSummary(v, lang, fmt)}
+                onEdit={() => openSheet({ vehicle: v })}
+                onDelete={() => block && actions.remove(block.id, v.id, v.name)}
+              />
+            ))}
+          </Group>
+        ) : (
+          <EmptyCard>{t("transport.empty", lang)}</EmptyCard>
         )}
-        {all.length === 0 && <EmptyCard>{t("transport.empty", lang)}</EmptyCard>}
         {sheetEl}
         {picking && directory && (
           <TemplatePicker
@@ -112,9 +126,8 @@ export default function TransportPage() {
             onClose={() => setPicking(false)}
             onPick={(x) => {
               setPicking(false);
-              actions.setError("");
               const data = { transportType: x.kind === "other" ? "other" : "car", totalSeats: x.seats, notes: x.notes ?? "" };
-              setSheet({ preset: { name: x.name, data } });
+              openSheet({ preset: { name: x.name, data } });
             }}
           />
         )}
@@ -122,20 +135,20 @@ export default function TransportPage() {
     );
   }
 
-  const view = buildTransport(event, direction, date);
+  const view = buildTransport(event, date);
   const missing = view.withoutSeat.reduce((s, g) => s + g.names.length, 0);
   const me = user?.userId ?? "";
   const myParticipant = event.participants.find((p) => p.userId === me);
   const myAnswer = block && myParticipant?.surveyResponses.find((r) => r.blockId === block.id);
   const myResponse = parseJson(myAnswer?.response);
   const iGoMyself = myResponse.mode === "self";
-  // В эту сторону я уже записан в какой-то транспорт: в другой — только после «Не поеду» в нём.
-  const myRide = vehicles(event).find((v) => v.direction === direction && v.passengers.some((p) => p.id === me));
-  const seated = !!myRide;
-  const canGoMyself = !!myParticipant && myParticipant.attending !== "no" && (!seated || iGoMyself);
+  const myLegs = vehicles(event).filter((v) => v.passengers.some((p) => p.id === me));
+  const canGoMyself = !!myParticipant && myParticipant.attending !== "no" && (!myLegs.length || iGoMyself);
   const pill = "flex-none px-3.5 py-1 rounded-full text-[13px] font-semibold disabled:opacity-40";
+  // В это время я уже еду другим транспортом: сюда — только после «Не поеду» там.
+  const busyWith = (v: Vehicle) => myLegs.find((m) => m.id !== v.id && legsOverlap(m, v));
 
-  // «Поеду» / «Не поеду»: запись на эту сторону транспорта. Водитель записывается сам, как все.
+  // «Поеду» / «Не поеду». Кто платит за машину, записывается сам, как все.
   function seatButton(v: Vehicle) {
     if (!event) return null;
     const mine = v.passengers.find((p) => p.id === me);
@@ -150,12 +163,12 @@ export default function TransportPage() {
         </button>
       );
     }
-    const full = v.isCar && v.taken >= v.seats;
+    const full = v.seats > 0 && v.taken >= v.seats;
     return (
       <button
         type="button"
-        disabled={full || seated}
-        onClick={() => actions.run(() => eventApi.claim(event.id, v.id, v.claimType))}
+        disabled={full || !!busyWith(v)}
+        onClick={() => actions.run(() => eventApi.claim(event.id, v.id, "book_seat"))}
         className={`${pill} bg-accent-soft text-accent`}
       >
         {full ? t("transport.full", lang) : t("transport.join", lang)}
@@ -174,40 +187,31 @@ export default function TransportPage() {
   }
 
   const riders = (v: Vehicle) => v.passengers.map((p) => p.nickname).join(", ") || t("transport.nobodyYet", lang);
+  const price = (v: Vehicle) =>
+    v.cost
+      ? joined(
+          v.payerName ? `${fmt(v.cost)}, ${t("transport.paidBy", lang)} ${v.payerName}` : fmt(v.cost),
+          v.taken ? `${fmt(v.cost / v.taken)} ${t("transport.perPerson", lang)}` : ""
+        )
+      : "";
 
   return (
     <>
       <SectionHeader title={title} onEdit={() => setEditing(true)} />
-      <div className="flex flex-wrap items-center justify-between gap-3 -mt-1">
-        <PillSelect
-          label={t("transport.departure", lang)}
-          value={view.dates.includes(date) ? date : ""}
-          onChange={setDate}
-          options={[
-            { value: "", label: t("transport.allDepartures", lang) },
-            ...view.dates.map((d) => ({ value: d, label: dateText(d, lang) })),
-          ]}
-        />
-        <Segmented
-          size="sm"
-          label={t("transport.direction", lang)}
-          value={direction}
-          onChange={(d) => {
-            setDirection(d);
-            setDate("");
-          }}
-          options={[
-            { value: "there", label: t("transport.there", lang) },
-            { value: "back", label: t("transport.back", lang) },
-          ]}
-        />
-      </div>
-      {actions.error && <ErrorText>{actions.error}</ErrorText>}
-      {myRide && (
-        <p className="text-[13px] text-text-secondary">
-          {t(direction === "back" ? "transport.seatedBack" : "transport.seatedThere", lang).replace("{name}", myRide.name)}
-        </p>
+      {view.dates.length > 0 && (
+        <div className="-mt-1">
+          <PillSelect
+            label={t("transport.departure", lang)}
+            value={view.dates.includes(date) ? date : ""}
+            onChange={setDate}
+            options={[
+              { value: "", label: t("transport.allDepartures", lang) },
+              ...view.dates.map((d) => ({ value: d, label: dateText(d, lang) })),
+            ]}
+          />
+        </div>
       )}
+      {actions.error && <ErrorText>{actions.error}</ErrorText>}
 
       {missing > 0 && (
         <NoticeBar title={`${t("transport.noSeat", lang)} · ${missing}`}>
@@ -217,46 +221,48 @@ export default function TransportPage() {
         </NoticeBar>
       )}
 
-      {view.cars.length > 0 && <GroupLabel>{`${t("transport.cars", lang)} · ${view.cars.length}`}</GroupLabel>}
-      {view.cars.map((v) => {
-        const full = v.taken >= v.seats;
-        return (
-          <ItemCard
-            key={v.id}
-            title={v.name}
-            badge={
-              <Pill tone={full ? "positive" : "neutral"}>
-                {`${v.taken}/${v.seats}`}
-                {full && ` · ${t("transport.full", lang)}`}
-              </Pill>
-            }
-          >
-            <Row label={t("transport.start", lang)}>{joined(v.place, when(v, lang)) || "—"}</Row>
-            {v.driverName && <Row label={t("transport.driver", lang)}>{v.driverName}</Row>}
-            {v.notes && <Row label={t("transport.notes", lang)}>{v.notes}</Row>}
-            <ActionRow label={t("transport.riding", lang)} sub={riders(v)}>
-              {seatButton(v)}
-            </ActionRow>
-          </ItemCard>
-        );
-      })}
+      {view.days.map(({ date: day, legs }) => (
+        <Fragment key={day || "none"}>
+          <GroupLabel>{day ? dateText(day, lang) : t("transport.noDate", lang)}</GroupLabel>
+          {legs.map((v) => {
+            const full = v.seats > 0 && v.taken >= v.seats;
+            const busy = v.passengers.some((p) => p.id === me) ? undefined : busyWith(v);
+            const arrival = whenText(v.arrivalDate, v.arrivalTime, lang);
+            return (
+              <ItemCard
+                key={v.id}
+                title={v.name}
+                sub={kindLabel(v.type, lang)}
+                fade
+                badge={
+                  v.seats > 0 && (
+                    <Pill tone={full ? "positive" : "neutral"}>
+                      {`${v.taken}/${v.seats}`}
+                      {full && ` · ${t("transport.full", lang)}`}
+                    </Pill>
+                  )
+                }
+              >
+                {route(v) && <Row label={t("transport.route", lang)}>{route(v)}</Row>}
+                <Row label={t("transport.departure", lang)}>{whenText(v.date, v.time, lang) || "—"}</Row>
+                {arrival && <Row label={t("transport.arrival", lang)}>{arrival}</Row>}
+                <ActionRow label={t("transport.riding", lang)} sub={riders(v)}>
+                  {seatButton(v)}
+                </ActionRow>
+                {busy && (
+                  <p className="ml-5 pr-5 pb-2.5 text-[13px] text-text-secondary">
+                    {t("transport.busy", lang).replace("{name}", busy.name)}
+                  </p>
+                )}
+                {price(v) && <Row label={t("transport.price", lang)}>{price(v)}</Row>}
+                {v.notes && <Row label={t("transport.notes", lang)}>{v.notes}</Row>}
+              </ItemCard>
+            );
+          })}
+        </Fragment>
+      ))}
 
-      {/* Автобус, электричка, поезд — каждый едет по своему билету, мест не считаем. */}
-      {view.others.length > 0 && (
-        <Group label={`${t("transport.others", lang)} · ${view.others.length}`}>
-          {view.others.map((v) => (
-            <ActionRow
-              key={v.id}
-              label={[v.name, joined(v.place, when(v, lang))].filter(Boolean).join(", ")}
-              sub={[v.notes, `${t("transport.riding", lang)}: ${riders(v)}`].filter(Boolean).join(" · ")}
-            >
-              {seatButton(v)}
-            </ActionRow>
-          ))}
-        </Group>
-      )}
-
-      {view.cars.length === 0 && view.others.length === 0 && <EmptyCard>{t("transport.empty", lang)}</EmptyCard>}
+      {view.days.length === 0 && <EmptyCard>{t("transport.empty", lang)}</EmptyCard>}
 
       {(view.ownWay.length > 0 || canGoMyself) && (
         <Group label={`${t("transport.ownWay", lang)} · ${view.ownWay.length}`}>
@@ -277,21 +283,14 @@ export default function TransportPage() {
   );
 }
 
-function editSummary(v: Vehicle, lang: Lang, participants: EventParticipant[], fmt: (n: number) => string): string {
-  const parts: string[] = [];
-  if (v.roundTrip) parts.push(t("transport.both", lang).toLowerCase());
-  else if (v.direction === "back") parts.push(t("transport.back", lang).toLowerCase());
-  if (v.isCar) parts.push(plural(v.seats, lang, ["место", "места", "мест"], ["seat", "seats"]));
-  parts.push(when(v, lang));
-  if (v.roundTrip && backWhen(v, lang)) parts.push(`${t("transport.back", lang).toLowerCase()} ${backWhen(v, lang)}`);
-  if (v.isCar) {
-    const fuel = num(v.data.fuelCost);
-    const payer = payerName(participants, v.data.fuelBuyerUserId, v.data.fuelBuyerName);
-    if (fuel) parts.push(`${t("transport.fuel", lang).toLowerCase()} ${fmt(fuel)}${payer ? `, ${t("transport.paidBy", lang)} ${payer}` : ""}`);
-  } else if (num(v.data.cost)) {
-    parts.push(fmt(num(v.data.cost)));
-  }
-  return parts.filter(Boolean).join(" · ");
+function editSummary(v: Vehicle, lang: Lang, fmt: (n: number) => string): string {
+  return joined(
+    kindLabel(v.type, lang),
+    route(v),
+    whenText(v.date, v.time, lang),
+    v.seats ? plural(v.seats, lang, ["место", "места", "мест"], ["seat", "seats"]) : "",
+    v.cost ? fmt(v.cost) : ""
+  );
 }
 
 function VehicleSheet({
@@ -303,6 +302,7 @@ function VehicleSheet({
   error,
   onClose,
   onSave,
+  onAddBack,
 }: {
   vehicle?: Vehicle;
   preset?: TemplatePreset;
@@ -312,62 +312,77 @@ function VehicleSheet({
   error: string;
   onClose: () => void;
   onSave: (name: string, data: Record<string, unknown>) => void;
+  onAddBack: (preset: TemplatePreset) => void;
 }) {
   const currency = useCurrency();
   const initial = vehicle?.data ?? preset?.data ?? {};
-  const [isCar, setIsCar] = useState(vehicle ? vehicle.isCar : initial.transportType !== "other");
-  const [direction, setDirection] = useState<Direction | "both">(
-    vehicle?.roundTrip ? "both" : (vehicle?.direction ?? "there")
-  );
+  const [type, setType] = useState<TransportType>(initial.transportType ? transportType(initial) : "car");
   const [name, setName] = useState(vehicle?.name ?? preset?.name ?? "");
   const [seats, setSeats] = useState(numText(initial.totalSeats));
+  const [from, setFrom] = useState(str(initial.startPlace));
+  const [to, setTo] = useState(str(initial.toPlace));
   const [date, setDate] = useState(str(initial.departureDate));
-  const [place, setPlace] = useState(str(initial.startPlace));
   const [time, setTime] = useState(str(initial.startTime));
-  const [fuel, setFuel] = useState(numText(initial.fuelCost));
-  const [payer, setPayer] = useState(payerId(participants, initial.fuelBuyerUserId, initial.fuelBuyerName));
-  const [backDate, setBackDate] = useState(str(initial.backDate));
-  const [backPlace, setBackPlace] = useState(str(initial.backPlace));
-  const [backTime, setBackTime] = useState(str(initial.backTime));
+  const [arrivalDate, setArrivalDate] = useState(str(initial.arrivalDate));
+  const [arrivalTime, setArrivalTime] = useState(str(initial.arrivalTime));
+  const [cost, setCost] = useState(numText(initial.cost));
+  const [payer, setPayer] = useState(payerId(participants, initial.buyerUserId, initial.buyerName));
   const [notes, setNotes] = useState(str(initial.notes));
   const [localError, setLocalError] = useState("");
+  const isCar = type === "car";
 
   function save() {
     if (!name.trim()) {
       setLocalError(t("section.nameRequired", lang));
       return;
     }
-    let data: Record<string, unknown> = {
-      ...initial,
-      transportType: isCar ? "car" : "other",
-      direction,
-      departureDate: date,
-      startPlace: place.trim(),
-      startTime: time,
-      notes: notes.trim(),
-    };
-    // Цена билета «другого транспорта» в расчёт не входит (каждый платит сам) — её не трогаем.
-    // sharedFuel и driverPays — старые настройки бензина, теперь не используются.
-    for (const k of ["totalSeats", "fuelCost", "sharedFuel", "driverPays", "backDate", "backPlace", "backTime"]) {
-      delete data[k];
+    if (!date) {
+      setLocalError(t("transport.dayRequired", lang));
+      return;
     }
-    if (direction === "both") {
-      data = { ...data, backDate, backPlace: backPlace.trim(), backTime };
+    const leg = legOf({ departureDate: date, startTime: time, arrivalDate, arrivalTime });
+    if (`${leg.arrivalDate || leg.date}T${leg.arrivalTime || "24:00"}` < `${leg.date}T${leg.time || "00:00"}`) {
+      setLocalError(t("transport.arrivalBefore", lang));
+      return;
     }
-    if (isCar) {
-      data = withPayer(
-        { ...data, totalSeats: toNumber(seats) && Math.round(toNumber(seats)!), fuelCost: toNumber(fuel) },
-        participants,
-        payer,
-        "fuelBuyerUserId",
-        "fuelBuyerName",
-        initial
-      );
-    } else {
-      delete data.fuelBuyerUserId;
-      delete data.fuelBuyerName;
-    }
+    const seatCount = toNumber(seats);
+    const data: Record<string, unknown> = withPayer(
+      {
+        ...initial,
+        transportType: type,
+        totalSeats: seatCount ? Math.round(seatCount) : undefined,
+        startPlace: from.trim(),
+        toPlace: to.trim(),
+        departureDate: date,
+        startTime: time,
+        arrivalDate,
+        arrivalTime,
+        cost: toNumber(cost) || undefined,
+        notes: notes.trim(),
+      },
+      participants,
+      payer,
+      "buyerUserId",
+      "buyerName",
+      initial
+    );
+    for (const k of LEGACY_KEYS) delete data[k];
     onSave(name.trim(), compact(data));
+  }
+
+  // Обратный переезд: тот же транспорт, откуда и куда — наоборот; дату, время и цену вводят заново.
+  function addBack() {
+    const seatCount = toNumber(seats);
+    onAddBack({
+      name: name.trim(),
+      data: compact({
+        transportType: type,
+        totalSeats: seatCount ? Math.round(seatCount) : undefined,
+        startPlace: to.trim(),
+        toPlace: from.trim(),
+        notes: notes.trim(),
+      }),
+    });
   }
 
   return (
@@ -385,55 +400,52 @@ function VehicleSheet({
           <Segmented
             size="sm"
             label={t("transport.type", lang)}
-            value={isCar ? "car" : "other"}
-            onChange={(v) => setIsCar(v === "car")}
-            options={[
-              { value: "car", label: t("transport.car", lang) },
-              { value: "other", label: t("transport.busTrain", lang) },
-            ]}
+            value={type}
+            onChange={setType}
+            options={TRANSPORT_TYPES.map((k) => ({ value: k, label: kindLabel(k, lang) }))}
           />
         </FieldRow>
-        <FieldRow label={t("transport.direction", lang)}>
-          <Segmented
-            size="sm"
-            label={t("transport.direction", lang)}
-            value={direction}
-            onChange={setDirection}
-            options={[
-              { value: "there", label: t("transport.there", lang) },
-              { value: "back", label: t("transport.back", lang) },
-              { value: "both", label: t("transport.both", lang) },
-            ]}
-          />
-        </FieldRow>
-        <TextField label={t("transport.name", lang)} value={name} onChange={setName} placeholder={t("transport.namePlaceholder", lang)} autoFocus={!vehicle} />
-        {isCar && <TextField label={t("transport.seats", lang)} type="number" value={seats} onChange={setSeats} placeholder="4" />}
-        <TextField label={t("transport.day", lang)} type="date" value={date} onChange={setDate} />
-        <TextField label={t("transport.startPlace", lang)} value={place} onChange={setPlace} placeholder={t("transport.startPlaceHint", lang)} />
-        <TextField label={t("transport.startTime", lang)} type="time" value={time} onChange={setTime} />
+        <TextField label={t("transport.name", lang)} value={name} onChange={setName} placeholder={t("transport.namePlaceholder", lang)} autoFocus={!vehicle && !preset} />
+        <TextField
+          label={t("transport.seats", lang)}
+          type="number"
+          value={seats}
+          onChange={setSeats}
+          placeholder={isCar ? "4" : t("transport.seatsAny", lang)}
+        />
       </SheetGroup>
-      {direction === "both" && (
-        <SheetGroup label={t("transport.backWay", lang)}>
-          <TextField label={t("transport.day", lang)} type="date" value={backDate} onChange={setBackDate} />
-          <TextField label={t("transport.startPlace", lang)} value={backPlace} onChange={setBackPlace} />
-          <TextField label={t("transport.startTime", lang)} type="time" value={backTime} onChange={setBackTime} />
-        </SheetGroup>
-      )}
-      {isCar && (
-        <SheetGroup label={t(direction === "both" ? "transport.fuelHintBoth" : "transport.fuelHint", lang)}>
-          <TextField label={t("transport.fuelSum", lang)} type="number" value={fuel} onChange={setFuel} placeholder="0" suffix={currency} />
-          <PersonField
-            label={t("transport.whoPaid", lang)}
-            value={payer}
-            onChange={setPayer}
-            participants={participants}
-            emptyLabel={t("section.nobody", lang)}
-          />
-        </SheetGroup>
-      )}
+      <SheetGroup>
+        <TextField label={t("transport.from", lang)} value={from} onChange={setFrom} placeholder={t("transport.fromHint", lang)} />
+        <TextField label={t("transport.to", lang)} value={to} onChange={setTo} placeholder={t("transport.toHint", lang)} />
+      </SheetGroup>
+      <SheetGroup>
+        <TextField label={t("transport.day", lang)} type="date" value={date} onChange={setDate} />
+        <TextField label={t("transport.startTime", lang)} type="time" value={time} onChange={setTime} />
+        <TextField label={t("transport.arrivalDay", lang)} type="date" value={arrivalDate} onChange={setArrivalDate} />
+        <TextField label={t("transport.arrivalTime", lang)} type="time" value={arrivalTime} onChange={setArrivalTime} />
+      </SheetGroup>
+      <SheetGroup label={t("transport.priceHint", lang)}>
+        <TextField label={t("transport.price", lang)} type="number" value={cost} onChange={setCost} placeholder="0" suffix={currency} />
+        <PersonField
+          label={t("transport.whoPaid", lang)}
+          value={payer}
+          onChange={setPayer}
+          participants={participants}
+          emptyLabel={t("section.nobody", lang)}
+        />
+      </SheetGroup>
       <SheetGroup label={t("transport.notes", lang)}>
         <TextAreaField label={t("transport.notes", lang)} value={notes} onChange={setNotes} rows={2} placeholder={t("transport.notesHint", lang)} />
       </SheetGroup>
+      {vehicle && (
+        <SheetGroup>
+          <SheetRow className="py-0">
+            <button type="button" onClick={addBack} className="w-full h-11 text-[15px] text-accent">
+              {t("transport.addBack", lang)}
+            </button>
+          </SheetRow>
+        </SheetGroup>
+      )}
     </Sheet>
   );
 }

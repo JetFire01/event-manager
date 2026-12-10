@@ -120,7 +120,8 @@ export function Row({
 }) {
   return (
     <div className="ml-5 pr-5 py-[11px] flex items-center justify-between gap-4 border-t border-border-light first:border-t-0">
-      <span className="min-w-0">
+      {/* Подпись переносится только между словами: длинное значение справа не рвёт «Цена» на «Цен / а». */}
+      <span className="min-w-min">
         <span className="block text-[15px] text-text-primary break-words">{label}</span>
         {sub && <span className="block text-[13px] text-text-secondary">{sub}</span>}
       </span>

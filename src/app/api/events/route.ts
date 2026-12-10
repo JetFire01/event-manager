@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
     passwordHash = await hashPassword(password);
   }
   if (body.currency !== undefined && !isCurrency(body.currency)) {
-    return NextResponse.json({ error: "Валюта — BYN, USD или CHF" }, { status: 400 });
+    return NextResponse.json({ error: "Валюта — BYN, USD, EUR или CHF" }, { status: 400 });
   }
   const code = await generateUniqueCode();
 
