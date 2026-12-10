@@ -281,7 +281,7 @@ describe("мои вещи", () => {
       assert.equal(JSON.parse((await itemOnSite(wine)).data).cost, 30);
       // В «Еде и покупках» напиток теперь тоже куплен.
       await s.open(`/event/${event.id}/food`);
-      await s.waitForText("Алкоголь · куплено 1 из 1", "Список покупок · куплено 1 из 1");
+      await s.waitForText("Алкоголь · куплено 1 из 1", "Общий список покупок · куплено 1 из 1");
       // Снять отметку можно и с ценой: цена остаётся, окошка нет.
       await s.open(`/event/${event.id}/packing`);
       await s.waitForText("Куплено 2 из 2");

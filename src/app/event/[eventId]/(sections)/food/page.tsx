@@ -1,9 +1,9 @@
 "use client";
 
-import { ReactNode, useState } from "react";
+import { ReactNode, useEffect, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { EventParticipant, useEventDetails, useMoney, useCurrency } from "@/components/event/EventContext";
-import { Card, EmptyCard, ErrorText, SectionHeader } from "@/components/event/Section";
+import { Card, EmptyCard, ErrorText, PillSelect, SectionHeader } from "@/components/event/Section";
 import { FieldRow, PersonField, TextAreaField, TextField, ToggleField } from "@/components/event/Fields";
 import { useItemActions } from "@/components/event/useItemActions";
 import { BuyStatus } from "@/components/event/BuyStatus";
@@ -12,12 +12,13 @@ import { AIShoppingListModal } from "@/components/event/AIShoppingListModal";
 import { useDirectory } from "@/components/event/TemplatePicker";
 import { Sheet, SheetGroup, SheetRow } from "@/components/ui/Sheet";
 import { Segmented } from "@/components/ui/Segmented";
-import { t, useLang, serverError } from "@/lib/i18n";
+import { plural, t, useLang, serverError } from "@/lib/i18n";
 import { Meal } from "@/lib/blocks";
 import { mealLabel } from "@/components/MenuBlock";
 import { formatDateRange } from "@/lib/overview";
 import { buildMenu, Dish, Drink, drinkList, MEALS, MenuDay, Purchase, purchases } from "@/lib/food";
 import { setDrinks } from "@/lib/alcohol";
+import { formatDayAmount, type DayShopping } from "@/lib/day-shopping";
 import { eventApi, parseJson, saveMyResponse } from "@/lib/event-api";
 import { copyText } from "@/lib/clipboard";
 import { compact, isBought, numText, payerId, str, toNumber, withPayer } from "@/lib/items";
@@ -65,6 +66,7 @@ export default function FoodPage() {
   const menuBlock = event.blocks.find((b) => b.type === "menu");
   const foodBlock = event.blocks.find((b) => b.type === "food");
   const alcoholBlock = event.blocks.find((b) => b.type === "alcohol");
+  const datesBlock = event.blocks.find((b) => b.type === "date_place");
   const weeks = buildMenu(event);
   const list = purchases(event, lang);
   const drinks = drinkList(event, me, lang);
@@ -80,6 +82,16 @@ export default function FoodPage() {
   const editLink = !editing && startEditing && (
     <button type="button" onClick={startEditing} className="text-accent hover:opacity-70">
       {t("section.edit", lang)}
+    </button>
+  );
+  // «Готово» есть у каждого блока, не только в заголовке раздела, — чтобы не листать наверх.
+  const doneButton = editing && (
+    <button
+      type="button"
+      onClick={() => setEditing(false)}
+      className="h-8 px-3.5 rounded-full bg-accent text-white text-[13px] font-semibold"
+    >
+      {t("section.done", lang)}
     </button>
   );
 
@@ -162,7 +174,10 @@ export default function FoodPage() {
       <SectionHeader title={title} editing={editing} onDone={() => setEditing(false)} />
       {!anySheet && actions.error && <ErrorText>{actions.error}</ErrorText>}
 
-      <BlockHeader label={[t("food.menu", lang), range].filter(Boolean).join(" · ")}>{editLink}</BlockHeader>
+      <BlockHeader label={[t("food.menu", lang), range].filter(Boolean).join(" · ")}>
+        {editLink}
+        {doneButton}
+      </BlockHeader>
       {weeks.length === 0 ? (
         <EmptyCard>{t("food.noDates", lang)}</EmptyCard>
       ) : (
@@ -235,6 +250,7 @@ export default function FoodPage() {
             {t("section.add", lang)}
           </button>
         )}
+        {doneButton}
       </BlockHeader>
       {drinks.length === 0 ? (
         <EmptyCard>{t("food.noAlcohol", lang)}</EmptyCard>
@@ -347,6 +363,7 @@ export default function FoodPage() {
             </button>
           </>
         )}
+        {doneButton}
       </BlockHeader>
 
       {list.length === 0 ? (
@@ -361,6 +378,7 @@ export default function FoodPage() {
             {editing && <span />}
             <span>{t("food.what", lang)}</span>
             <span>{t("food.whoBuys", lang)}</span>
+            <span className="min-w-[3.5rem] text-right">{t("items.price", lang)}</span>
             {/* Невидимое «Удалить» держит ту же ширину, что у строк. */}
             <span className={editing ? "invisible text-[15px]" : ""}>{editing && t("section.delete", lang)}</span>
           </div>
@@ -381,7 +399,10 @@ export default function FoodPage() {
                     setPurchaseSheet({ purchase: p });
                   }}
                   middle={
-                    <span className="hidden sm:block text-[15px] text-text-secondary truncate">{p.buyer || nobody}</span>
+                    <>
+                      <span className="hidden sm:block text-[15px] text-text-secondary truncate">{p.buyer || nobody}</span>
+                      <Price cost={p.cost} />
+                    </>
                   }
                   wide
                   onDelete={() => actions.remove(p.blockId, p.id, p.name)}
@@ -403,6 +424,18 @@ export default function FoodPage() {
           )}
         </Card>
       )}
+
+      <DayShoppingBlock
+        eventId={event.id}
+        days={weeks.flatMap((w) => w.days.map((d) => d.date))}
+        watch={JSON.stringify([
+          menuBlock?.items.map((i) => [i.name, i.data]),
+          datesBlock?.config,
+          event.participants.map((p) => [p.attending, p.surveyResponses.find((r) => r.blockId === datesBlock?.id)?.response]),
+        ])}
+        lang={lang}
+        done={doneButton}
+      />
 
       {dishSheet && menuBlock && (
         <DishSheet
@@ -479,10 +512,10 @@ export default function FoodPage() {
   );
 }
 
-// Колонки списка покупок на широком экране: что, кто, статус (фиксированной ширины, чтобы
+// Колонки списка покупок на широком экране: что, кто, цена, статус (фиксированной ширины, чтобы
 // колонка «Кто покупает» шла ровно) или «Удалить».
-const PURCHASE_GRID = "sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_7.5rem]";
-const PURCHASE_EDIT_GRID = "sm:grid-cols-[18px_minmax(0,2fr)_minmax(0,1fr)_auto]";
+const PURCHASE_GRID = "sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto_7.5rem]";
+const PURCHASE_EDIT_GRID = "sm:grid-cols-[18px_minmax(0,2fr)_minmax(0,1fr)_auto_auto]";
 
 // Серая подпись блока слева и кнопки справа: «Меню · 6–26 июля      Изменить».
 function BlockHeader({ label, children }: { label: ReactNode; children?: ReactNode }) {
@@ -491,6 +524,115 @@ function BlockHeader({ label, children }: { label: ReactNode; children?: ReactNo
       <h3 className="text-[13px] font-medium text-text-secondary">{label}</h3>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-2 text-[15px]">{children}</div>
     </div>
+  );
+}
+
+// «Список покупок на один день»: выбираешь день — продукты для блюд меню в этот день
+// (src/lib/day-shopping.ts, /api/events/[id]/day-shopping). Только чтение.
+function DayShoppingBlock({
+  eventId,
+  days,
+  watch,
+  lang,
+  done,
+}: {
+  eventId: string;
+  days: string[];
+  watch: string; // меню, даты или кто едет поменялись — считаем заново
+  lang: Lang;
+  done: ReactNode;
+}) {
+  const [date, setDate] = useState("");
+  const [result, setResult] = useState<DayShopping | null>(null);
+  const [error, setError] = useState("");
+  const picked = days.includes(date) ? date : "";
+
+  useEffect(() => {
+    if (!picked) return;
+    let alive = true;
+    fetch(`/api/events/${eventId}/day-shopping?date=${picked}`)
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!alive) return;
+        setResult(res.ok ? data : null);
+        setError(res.ok ? "" : serverError(data.error, lang) || t("section.error", lang));
+      })
+      .catch(() => alive && setError(t("section.error", lang)));
+    return () => {
+      alive = false;
+    };
+  }, [eventId, picked, watch, lang]);
+
+  const shown = result && result.date === picked ? result : null;
+  const dayLabel = (d: string) => `${weekday(d, lang)}, ${formatDateRange(d, d, lang)}`;
+
+  let body: ReactNode;
+  if (!days.length) body = <EmptyCard>{t("food.noDates", lang)}</EmptyCard>;
+  else if (!picked) body = <EmptyCard>{t("food.dayPick", lang)}</EmptyCard>;
+  else if (error) body = <EmptyCard>{error}</EmptyCard>;
+  else if (!shown) body = <EmptyCard>{t("food.dayLoading", lang)}</EmptyCard>;
+  else if (!shown.dishes.length) body = <EmptyCard>{t("food.dayNoDishes", lang)}</EmptyCard>;
+  else if (!shown.people) body = <EmptyCard>{t("food.dayNobody", lang)}</EmptyCard>;
+  else
+    body = (
+      <>
+        {shown.items.length > 0 ? (
+          <Card>
+            {shown.items.map((row) => (
+              <div
+                key={`${row.product}|${row.unit}|${row.text}`}
+                className="ml-5 pr-5 py-2 border-t border-border-light first:border-t-0 flex items-center gap-4"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] text-text-primary break-words">{row.product}</span>
+                  <span className="block text-[13px] text-text-secondary break-words">{row.dishes.join(", ")}</span>
+                </span>
+                <span className="text-[15px] text-text-primary tabular-nums whitespace-nowrap">
+                  {formatDayAmount(row, lang)}
+                </span>
+              </div>
+            ))}
+          </Card>
+        ) : (
+          <EmptyCard>{t("food.dayNoProducts", lang)}</EmptyCard>
+        )}
+        {shown.ai.length > 0 && (
+          <p className="mt-2 mx-5 text-[13px] text-text-secondary">
+            {t("food.dayAi", lang).replace("{dishes}", shown.ai.join(", "))}
+          </p>
+        )}
+        {shown.missing.length > 0 && (
+          <p className="mt-2 mx-5 text-[13px] text-text-secondary">
+            {t("food.dayMissing", lang).replace("{dishes}", shown.missing.join(", "))}
+          </p>
+        )}
+      </>
+    );
+
+  return (
+    <>
+      <BlockHeader
+        label={[
+          t("food.dayShopping", lang),
+          shown && shown.dishes.length > 0 && shown.people > 0
+            ? plural(shown.people, lang, ["человек", "человека", "человек"], ["person", "people"])
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      >
+        {days.length > 0 && (
+          <PillSelect
+            label={t("food.day", lang)}
+            value={picked}
+            onChange={setDate}
+            options={[{ value: "", label: t("food.dayNone", lang) }, ...days.map((d) => ({ value: d, label: dayLabel(d) }))]}
+          />
+        )}
+        {done}
+      </BlockHeader>
+      {body}
+    </>
   );
 }
 
@@ -539,7 +681,7 @@ function EditableRow({
     <div
       className={`ml-5 pr-5 py-[9px] grid items-center gap-x-3.5 ${index > 0 ? "border-t border-border-light" : ""} ${
         wide
-          ? `grid-cols-[18px_minmax(0,1fr)_auto] ${PURCHASE_EDIT_GRID}`
+          ? `grid-cols-[18px_minmax(0,1fr)_auto_auto] ${PURCHASE_EDIT_GRID}`
           : "grid-cols-[18px_minmax(0,1fr)_auto_auto]"
       }`}
     >
@@ -643,7 +785,7 @@ function PurchaseRow({
 
   return (
     <div
-      className={`ml-5 pr-5 py-2 border-t border-border-light [&:nth-child(2)]:border-t-0 grid grid-cols-[minmax(0,1fr)_auto] ${PURCHASE_GRID} gap-x-4 items-center`}
+      className={`ml-5 pr-5 py-2 border-t border-border-light [&:nth-child(2)]:border-t-0 grid grid-cols-[minmax(0,1fr)_auto_auto] ${PURCHASE_GRID} gap-x-4 items-center`}
     >
       <span className="min-w-0">
         <span className="block text-[15px] text-text-primary break-words">{p.name}</span>
@@ -658,6 +800,7 @@ function PurchaseRow({
       <span className={`hidden sm:block text-[15px] truncate ${p.buyer ? "text-text-secondary" : "text-text-tertiary"}`}>
         {p.buyer || nobody}
       </span>
+      <Price cost={p.cost} />
       <span className="justify-self-end">{status}</span>
     </div>
   );

@@ -962,6 +962,46 @@ describe("еда и покупки", () => {
     });
   });
 
+  test("цена с валютой, «Готово» у каждого блока, список покупок на один день", async () => {
+    const created = await createEvent(owner, { title: "Покупки на день", ...DATE_PLACE });
+    await visited(created, owner);
+    const event = { ...created, page: `/event/${created.id}` };
+    await addItem(owner, event, (await blockOf(event, "food")).id, "Мясо", { quantity: 2, unit: "kg", cost: 35, buyerUserId: ownerId });
+    await addItem(owner, event, (await blockOf(event, "food")).id, "Хлеб");
+    const dish = await owner.post("/api/dishes", {
+      name: "Пельмени на день",
+      ingredients: [{ product: "Фарш", quantity: "1200", unit: "г" }, { product: "Сметана", quantity: "1", unit: "шт" }],
+    });
+    assert.equal(dish.status, 201, dish.text);
+    const menu = (await blockOf(event, "menu")).id;
+    await addItem(owner, event, menu, "Пельмени на день", { dayIndex: 1, meal: "dinner" });
+    await addItem(owner, event, menu, "Борщ без справочника", { dayIndex: 1, meal: "lunch" });
+    const doneCount = (s) =>
+      s.page.$$eval("button", (list) => list.filter((b) => b.textContent.trim() === "Готово").length);
+    await withScreen({ client: owner }, async (s) => {
+      await s.open(`${event.page}/food`);
+      await s.waitForText("Общий список покупок · куплено 1 из 2", "Цена", "35\u00a0BYN", "Список покупок на один день");
+      await s.waitForText("Выберите день — появятся продукты для блюд меню в этот день");
+
+      await s.page.select('select[aria-label="День"]', "2027-07-07");
+      await s.waitForText("Фарш", "1,2 кг", "Сметана", "1 шт", "Список покупок на один день · 1 человек");
+      await s.waitForText("Не удалось посчитать — нет в справочнике блюд: Борщ без справочника");
+      await s.page.select('select[aria-label="День"]', "2027-07-06");
+      await s.waitForText("В меню на этот день блюд нет");
+      await s.waitForNoText("Фарш");
+
+      // Режим изменения: «Готово» сверху и у каждого из четырёх блоков; цена видна и тут.
+      await s.press("Изменить", "Алкоголь");
+      await s.waitForText("Режим редактирования", "35\u00a0BYN");
+      assert.equal(await doneCount(s), 5);
+      await s.press("Готово", "Список покупок на один день");
+      await s.waitForNoText("Режим редактирования");
+      assert.equal(await doneCount(s), 0);
+    });
+    // Справочник общий — не мешаем другим тестам.
+    assert.equal((await owner.del(`/api/dishes/${dish.json.id}`)).status, 200);
+  });
+
   test("строки перетаскиваются за ☰ и стрелками, порядок общий", async () => {
     const event = await annaTrip("Порядок покупок");
     const food = (await blockOf(event, "food")).id;
@@ -1480,9 +1520,9 @@ describe("страница тусовки", () => {
       // Поле цены — с кодом валюты справа.
       await s.open(`${event.page}/food`);
       await s.waitForText("Хлеб");
-      await s.press("Изменить", "Список покупок");
+      await s.press("Изменить", "Общий список покупок");
       await s.click(s.label("Хлеб"));
-      await s.waitForText("Цена");
+      await s.page.waitForSelector('input[aria-label="Цена"]');
       const suffix = await s.page.$eval('input[aria-label="Цена"]', (i) => i.nextElementSibling?.textContent);
       assert.equal(suffix, "CHF");
     });

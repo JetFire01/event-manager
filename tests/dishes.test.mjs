@@ -13,8 +13,18 @@ const gemini = http.createServer((req, res) => {
   const chunks = [];
   req.on("data", (c) => chunks.push(c));
   req.on("end", () => {
-    prompts.push(JSON.parse(Buffer.concat(chunks)).contents[0].parts[0].text);
-    const answer = { items: [{ name: "Рис", quantity: "1 кг" }], rationale: "по нормам" };
+    const prompt = JSON.parse(Buffer.concat(chunks)).contents[0].parts[0].text;
+    prompts.push(prompt);
+    // «Список покупок на один день» спрашивает продукты на человека для блюд не из справочника.
+    // «Загадочное» блюдо ИИ «не знает».
+    const answer = prompt.includes("на ОДНОГО человека")
+      ? {
+          dishes: [...prompt.matchAll(/^- (.+)$/gm)]
+            .map((m) => m[1])
+            .filter((name) => !name.includes("Загадочн"))
+            .map((name) => ({ name, ingredients: [{ product: "рис", quantity: 50, unit: "г" }, { product: "Яйцо", quantity: 1, unit: "шт" }] })),
+        }
+      : { items: [{ name: "Рис", quantity: "1 кг" }], rationale: "по нормам" };
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] }));
   });
@@ -179,6 +189,89 @@ describe("список покупок по меню", () => {
     assert.equal(res.json.meta.foodNormsAvailable, false);
     assert.match(prompts.at(-1), /в справочнике блюд нет ни одного блюда из меню/);
     assert.doesNotMatch(prompts.at(-1), /Гречка: 90 г/);
+  });
+});
+
+describe("список покупок на один день", () => {
+  let event;
+  const day = async (client, date) => {
+    const res = await client.get(`${event.url}/day-shopping?date=${date}`);
+    assert.equal(res.status, 200, res.text);
+    return res.json;
+  };
+
+  before(async () => {
+    event = await createEvent(owner, {
+      title: "День за днём",
+      datePlace: { startDate: "2027-07-06", startTime: "", endDate: "2027-07-08", endTime: "", place: "" },
+    });
+    assert.equal((await anna.post("/api/events/join", { code: event.code })).status, 201);
+    // Аня приезжает только 7 июля.
+    const dates = await addBlock(owner, event, "date_place");
+    const saved = await anna.put(`${event.url}/responses`, {
+      blockId: dates,
+      response: { startDate: "2027-07-07", endDate: "2027-07-08" },
+      expectedVersion: 0,
+    });
+    assert.equal(saved.status, 200, saved.text);
+
+    for (const [name, ingredients] of [
+      ["Гуляш дневной", [{ product: "Говядина", quantity: "200", unit: "г" }, { product: "Рис", quantity: "100", unit: "г" }, { product: "Соль", quantity: "по вкусу", unit: "" }]],
+      ["Омлет дневной", [{ product: "яйцо", quantity: "2", unit: "шт" }, { product: "Молоко", quantity: "300", unit: "мл" }]],
+    ]) {
+      assert.equal((await owner.post("/api/dishes", { name, ingredients })).status, 201);
+    }
+    const menu = await addBlock(owner, event, "menu");
+    await addItem(owner, event, menu, "гуляш дневной", { dayIndex: 0, meal: "dinner" });
+    await addItem(owner, event, menu, "Омлет дневной", { dayIndex: 1, meal: "breakfast" });
+    await addItem(owner, event, menu, "Гуляш дневной", { dayIndex: 1, meal: "dinner" });
+    await addItem(owner, event, menu, "Уха дневная", { dayIndex: 1, meal: "lunch" });
+    await addItem(owner, event, menu, "Загадочное блюдо", { dayIndex: 2, meal: "lunch" });
+  });
+
+  test("только участникам; дата обязательна", async () => {
+    assert.equal((await app.client().get(`${event.url}/day-shopping?date=2027-07-06`)).status, 401);
+    const boris = await app.login(people.boris);
+    assert.equal((await boris.get(`${event.url}/day-shopping?date=2027-07-06`)).status, 403);
+    assert.equal((await owner.get(`${event.url}/day-shopping?date=6 июля`)).status, 400);
+  });
+
+  test("продукты блюд дня × кто на месте; нечисловое количество — как есть", async () => {
+    const first = await day(owner, "2027-07-06");
+    assert.equal(first.people, 1); // Аня ещё не приехала
+    assert.deepEqual(first.dishes, ["гуляш дневной"]);
+    assert.deepEqual(
+      first.items.map((r) => [r.product, r.amount, r.text, r.unit]),
+      [["Говядина", 200, "", "г"], ["Рис", 100, "", "г"], ["Соль", null, "по вкусу", ""]]
+    );
+    assert.deepEqual([first.ai, first.missing], [[], []]);
+  });
+
+  test("одинаковые продукты складываются; блюда не из справочника — от ИИ, один раз", async () => {
+    const asked = prompts.length;
+    const second = await day(owner, "2027-07-07");
+    assert.equal(second.people, 2);
+    assert.deepEqual(second.dishes, ["Омлет дневной", "Уха дневная", "Гуляш дневной"]);
+    const row = (product) => second.items.find((r) => r.product.toLowerCase() === product.toLowerCase());
+    // Яйца: омлет 2 шт + уха 1 шт (от ИИ, «Яйцо» и «яйцо» — один продукт) на двоих.
+    assert.deepEqual([row("яйцо").amount, row("яйцо").unit, row("яйцо").dishes], [6, "шт", ["Омлет дневной", "Уха дневная"]]);
+    assert.equal(row("Молоко").amount, 600);
+    assert.equal(row("Говядина").amount, 400);
+    assert.equal(row("Рис").amount, 300); // гуляш 100 г + уха 50 г, на двоих
+    assert.deepEqual(second.ai, ["Уха дневная"]);
+    assert.equal(prompts.length, asked + 1);
+    assert.ok(prompts.at(-1).includes("- Уха дневная"));
+    assert.ok(!prompts.at(-1).includes("Гуляш"));
+
+    await day(anna, "2027-07-07");
+    assert.equal(prompts.length, asked + 1, "второй раз ИИ не спрашиваем");
+  });
+
+  test("ИИ блюдо не знает — оно в «не удалось посчитать»; дня без блюд — пусто", async () => {
+    const third = await day(owner, "2027-07-08");
+    assert.deepEqual([third.items, third.ai, third.missing], [[], [], ["Загадочное блюдо"]]);
+    const outside = await day(owner, "2027-07-09");
+    assert.deepEqual([outside.dishes, outside.items, outside.people], [[], [], 0]);
   });
 });
 
