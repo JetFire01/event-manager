@@ -7,6 +7,7 @@ import { EditRow, EmptyCard, ErrorText, Group, GroupLabel, ItemCard, Pill, Row, 
 import { PersonField, TextField } from "@/components/event/Fields";
 import { useItemActions } from "@/components/event/useItemActions";
 import { Sheet, SheetGroup } from "@/components/ui/Sheet";
+import { Fade } from "@/components/ui/Fade";
 import { TemplatePicker, useDirectory, type TemplatePreset } from "@/components/event/TemplatePicker";
 import { activitySummary, type ActivityTemplateData } from "@/lib/template-summary";
 import { plural, t, useLang } from "@/lib/i18n";
@@ -139,28 +140,24 @@ export default function ActivitiesPage() {
         ]
           .filter(Boolean)
           .join(" · ");
-        const pill = "px-3.5 py-1 rounded-full text-[13px] font-semibold disabled:opacity-40";
+        const pill = "flex-none whitespace-nowrap px-3.5 py-1 rounded-full text-[13px] font-semibold disabled:opacity-40";
         return (
           <ItemCard
             key={a.id}
             title={a.name}
             sub={sub || undefined}
+            fade
             badge={mine ? <Pill tone="positive">{t("activities.youGo", lang)}</Pill> : undefined}
           >
             {whenText(a, lang) && <Row label={t("activities.when", lang)}>{whenText(a, lang)}</Row>}
             <div className="ml-5 pr-5 py-2.5 flex items-center justify-between gap-4 border-t border-border-light first:border-t-0">
-              <span
-                className="min-w-0 text-[15px] text-text-primary"
-                title={a.going.map((g) => g.nickname).join(", ") || undefined}
-              >
+              <span className="min-w-0 flex-1 text-[15px] text-text-primary">
                 {t("activities.going", lang)}{" "}
                 <span className="text-text-secondary tabular-nums">
                   {a.seats ? `${a.going.length} ${t("items.of", lang)} ${a.seats}` : a.going.length}
                 </span>
                 {a.going.length > 0 && (
-                  <span className="block text-[13px] text-text-secondary break-words">
-                    {a.going.map((g) => g.nickname).join(", ")}
-                  </span>
+                  <Fade className="text-[13px] text-text-secondary">{a.going.map((g) => g.nickname).join(", ")}</Fade>
                 )}
               </span>
               {mine ? (

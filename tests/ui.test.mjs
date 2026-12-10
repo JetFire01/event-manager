@@ -858,23 +858,42 @@ describe("еда и покупки", () => {
     });
   });
 
-  test("напиток, как покупка: «Куплю» → «Купил» → «✓ куплено», в окне — «Уже куплено»", async () => {
+  test("напиток, как покупка: «Куплю» → «Купил» (без цены — окно цены) → «✓ куплено», в окне — «Уже куплено»", async () => {
     // Без второго участника: лимит присоединений Ани к поздним тестам почти выбран.
     const created = await createEvent(owner, { title: "Куплю пиво" });
     await visited(created, owner);
     const event = { ...created, page: `/event/${created.id}` };
     const alcohol = (await blockOf(event, "alcohol")).id;
     const beer = await addItem(owner, event, alcohol, "Пиво", { quantity: 10, unit: "liter" });
+    const cheese = await addItem(owner, event, (await blockOf(event, "food")).id, "Сыр");
     const data = async () => JSON.parse((await blockOf(event, "alcohol")).items.find((i) => i.id === beer).data);
+    const cheeseData = async () => JSON.parse((await blockOf(event, "food")).items.find((i) => i.id === cheese).data);
+    const hint = "Сколько заплатили? Цена попадёт в «Деньги»";
     await withScreen({ client: owner }, async (s) => {
       await s.open(`${event.page}/food`);
-      await s.waitForText("Алкоголь · куплено 0 из 1", "Пиво");
-      await s.press("Куплю");
+      await s.waitForText("Алкоголь · куплено 0 из 1", "Пиво", "Сыр");
+      await s.press("Куплю", "Пиво");
       await s.waitForText("кто покупает: Owner");
       assert.equal((await data()).buyerUserId, ownerId);
+      // Цены нет — «Купил» сначала спрашивает её; «Отмена» ничего не меняет.
       await s.press("Купил");
-      await s.waitForText("✓ куплено", "Алкоголь · куплено 1 из 1");
-      assert.equal((await data()).bought, true);
+      await s.waitForText(hint);
+      await s.press("Отмена");
+      await s.waitForNoText(hint);
+      assert.equal((await data()).bought, undefined);
+      await s.press("Купил");
+      await s.fill('input[aria-label="Цена"]', "40");
+      await s.press("Готово");
+      await s.waitForText("✓ куплено", "Алкоголь · куплено 1 из 1", "40\u00a0BYN");
+      assert.deepEqual([(await data()).bought, (await data()).cost], [true, 40]);
+      // У покупки так же; пустая цена — просто «куплено».
+      await s.press("Куплю", "Сыр");
+      await waitFor("сыр взят", async () => (await cheeseData()).buyerUserId === ownerId);
+      await s.press("Купил", "Сыр");
+      await s.waitForText(hint);
+      await s.press("Готово");
+      await s.waitForText("Общий список покупок · куплено 1 из 1");
+      assert.deepEqual([(await cheeseData()).bought, (await cheeseData()).cost], [true, undefined]);
       // «Уже куплено» в окне напитка снимает отметку. «Изменить» — общий на всю страницу.
       await s.press("Изменить");
       await s.click(s.label("Пиво"));
@@ -884,8 +903,10 @@ describe("еда и покупки", () => {
       await waitFor("отметка снята", async () => (await data()).bought === false);
       await s.press("Готово");
       await s.waitForText("Алкоголь · куплено 0 из 1");
+      // Цена уже есть — отмечает сразу, без окна.
       await s.press("Купил");
       await s.waitForText("Алкоголь · куплено 1 из 1");
+      assert.equal(await s.sees(hint), false);
     });
   });
 
@@ -1000,6 +1021,90 @@ describe("еда и покупки", () => {
     });
     // Справочник общий — не мешаем другим тестам.
     assert.equal((await owner.del(`/api/dishes/${dish.json.id}`)).status, 200);
+  });
+
+  test("«Мои вещи»: после «Взять» — заголовок «Мои покупки» со счётчиком «Куплено»", async () => {
+    const created = await createEvent(owner, { title: "Заголовки вещей" });
+    await visited(created, owner);
+    const event = { ...created, page: `/event/${created.id}` };
+    const gear = (await blockOf(event, "equipment")).id;
+    await addItem(owner, event, gear, "Спальник", { forEveryone: true });
+    await addItem(owner, event, gear, "Газ", { itemMode: "buy", buyerUserId: ownerId });
+    await addItem(owner, event, (await blockOf(event, "food")).id, "Хлеб", { buyerUserId: ownerId });
+    await withScreen({ client: owner }, async (s) => {
+      await s.open(`${event.page}/packing`);
+      await s.waitForText("Мои покупки", "Упаковано 0 из 1", "Куплено 0 из 2");
+      const text = await s.page.evaluate(() => document.querySelector("main")?.innerText ?? document.body.innerText);
+      const at = (t) => text.indexOf(t);
+      const order = ["Мои вещи\n", "Упаковано 0 из 1", "Взять", "Спальник", "Мои покупки", "Куплено 0 из 2", "Купить", "Газ", "Продукты", "Хлеб"];
+      for (const t of order) assert.ok(at(t) >= 0, t);
+      assert.deepEqual([...order].sort((a, b) => at(a) - at(b)), order);
+      // Заголовок — того же вида, что «Мои вещи».
+      const headings = await s.page.$$eval("h2", (list) => list.map((e) => [e.textContent, e.className]));
+      const cls = (t) => headings.find(([text]) => text === t)?.[1];
+      assert.ok(cls("Мои вещи"));
+      assert.equal(cls("Мои покупки"), cls("Мои вещи"));
+    });
+  });
+
+  test("длинный текст плавно обрезается, колонки не съезжают, у вещи — окно «Информация»", async () => {
+    const created = await createEvent(owner, {
+      title: "Длинные строки",
+      datePlace: { startDate: "2027-01-22", startTime: "", endDate: "2027-01-23", endTime: "", place: "" },
+    });
+    await visited(created, owner);
+    const event = { ...created, page: `/event/${created.id}` };
+    const long = "Снегоходы на Вудъявр с инструктором, горячим чаем на вершине и фотографом на весь день";
+    const act = await addItem(owner, event, (await blockOf(event, "activities")).id, long, { notes: long });
+    assert.equal((await owner.post(`${event.url}/claims`, { blockItemId: act, claimType: "opt_in" })).status, 200);
+    const gear = (await blockOf(event, "equipment")).id;
+    await addItem(owner, event, gear, "Газовая горелка");
+    const knives = await addItem(owner, event, gear, "Набор ножей", { notes: "в чехле" });
+    assert.equal((await owner.post(`${event.url}/claims`, { blockItemId: knives, claimType: "bring" })).status, 200);
+    await addItem(owner, event, gear, "Воск", { itemMode: "buy", buyerUserId: ownerId, bought: true, cost: 25 });
+    const food = (await blockOf(event, "food")).id;
+    await addItem(owner, event, food, `Говядина ${long}`, { cost: 1235.5, buyerUserId: ownerId });
+    await addItem(owner, event, food, "Сыр");
+    await addItem(owner, event, (await blockOf(event, "menu")).id, `Плов ${long}`, { dayIndex: 0, meal: "dinner" });
+    // Обрезан ли текст и где начинается элемент с этим текстом.
+    const faded = (s, text) =>
+      s.page.evaluate((t) => [...document.querySelectorAll("[data-fade]")].some((e) => e.textContent.startsWith(t)), text);
+    const left = (s, text) =>
+      s.page.evaluate(
+        (t) => [...document.querySelectorAll("span")].find((e) => e.textContent.trim() === t)?.getBoundingClientRect().left,
+        text
+      );
+    await withScreen({ client: owner }, async (s) => {
+      await s.open(`${event.page}/activities`);
+      await s.waitForText("Ты идёшь", "Не пойду");
+      assert.ok(await faded(s, "Снегоходы"), "длинное название обрезано");
+      // «Ты идёшь» — в одну строку, как бы ни было длинно название.
+      const pill = await s.rect(s.label("Ты идёшь"));
+      assert.ok(pill.bottom - pill.top < 30, `высота отметки ${pill.bottom - pill.top}`);
+      assert.equal(await faded(s, "Owner"), false, "короткий текст не трогаем");
+
+      await s.open(`${event.page}/items`);
+      await s.waitForText("Газовая горелка", "Набор ножей", "✓ куплено");
+      // «Есть» и «Кто везёт» начинаются в одном месте во всех строках, какие бы ни были кнопки.
+      const have = [await left(s, "0 из 1"), await left(s, "1 из 1")];
+      assert.ok(have[0] > 0 && have[0] === have[1], `«Есть»: ${have}`);
+      assert.equal(await left(s, "—"), await left(s, "Owner"));
+      // Нажатие на строку — окно «Информация»; на кнопку «Беру» — нет.
+      await s.press("Беру", "Газовая горелка");
+      await s.waitForText("беру 1");
+      assert.equal(await s.sees("Информация"), false);
+      await s.click(s.label("Набор ножей"));
+      await s.waitForText("Информация", "Примечания", "в чехле");
+      await s.press("Закрыть");
+      await s.waitForNoText("Информация");
+
+      await s.open(`${event.page}/food`);
+      await s.waitForText("Сыр", "1235.5\u00a0BYN");
+      assert.ok(await faded(s, "Плов"), "длинное блюдо обрезано");
+      assert.ok(await faded(s, "Говядина"), "длинная покупка обрезана");
+      // «Кто покупает» — с одного места, хотя цены разной ширины.
+      assert.equal(await left(s, "Owner"), await left(s, "никто"));
+    });
   });
 
   test("строки перетаскиваются за ☰ и стрелками, порядок общий", async () => {

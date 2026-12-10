@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useEventDetails, useMoney } from "@/components/event/EventContext";
 import { EmptyCard, ErrorText, Group, Pill, SectionHeader } from "@/components/event/Section";
@@ -55,6 +55,7 @@ export default function PackingPage() {
   }
 
   const groups = PACK_GROUPS.map((group) => ({ group, items: list.filter((i) => i.group === group) }));
+  const firstPurchaseGroup = groups.find((g) => g.group !== "take" && g.items.length > 0)?.group;
   const progress = (key: "packing.progress" | "packing.boughtProgress", n: number, m: number) =>
     m > 0 && (
       <Pill tone={n === m ? "positive" : "neutral"}>
@@ -64,32 +65,33 @@ export default function PackingPage() {
 
   return (
     <>
-      <SectionHeader
-        title={title}
-        aside={
-          list.length > 0 && (
-            <span className="flex flex-wrap justify-end gap-2">
-              {progress("packing.progress", counts.packed, counts.toPack)}
-              {progress("packing.boughtProgress", counts.bought, counts.toBuy)}
-            </span>
-          )
-        }
-      />
+      <SectionHeader title={title} aside={progress("packing.progress", counts.packed, counts.toPack)} />
       {actions.error && <ErrorText>{actions.error}</ErrorText>}
       {groups.map(
         (g) =>
           g.items.length > 0 && (
-            <Group key={g.group} label={t(`packing.${g.group}`, lang)}>
-              {g.items.map((item) => (
-                <PackRow
-                  key={item.id}
-                  item={item}
-                  lang={lang}
-                  disabled={readOnly || busy === item.id}
-                  onToggle={() => toggle(item)}
-                />
-              ))}
-            </Group>
+            <Fragment key={g.group}>
+              {/* После «Взять» — свой заголовок для покупок: «Купить», «Продукты», «Алкоголь». */}
+              {g.group === firstPurchaseGroup && (
+                <div className={groups[0].items.length > 0 ? "pt-4" : undefined}>
+                  <SectionHeader
+                    title={t("packing.purchases", lang)}
+                    aside={progress("packing.boughtProgress", counts.bought, counts.toBuy)}
+                  />
+                </div>
+              )}
+              <Group label={t(`packing.${g.group}`, lang)}>
+                {g.items.map((item) => (
+                  <PackRow
+                    key={item.id}
+                    item={item}
+                    lang={lang}
+                    disabled={readOnly || busy === item.id}
+                    onToggle={() => toggle(item)}
+                  />
+                ))}
+              </Group>
+            </Fragment>
           )
       )}
       {list.length === 0 ? (

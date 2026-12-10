@@ -89,3 +89,8 @@ html {
 ::selection {
   background: rgba(0, 113, 227, 0.2);
 }
+
+/* Обрезанный текст (компонент Fade): конец строки плавно исчезает. */
+@utility fade-end {
+  mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+}

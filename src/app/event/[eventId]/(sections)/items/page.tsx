@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { ReactNode, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { EventParticipant, useEventDetails, useMoney, useCurrency } from "@/components/event/EventContext";
 import { Card, EditRow, EmptyCard, ErrorText, Group, GroupLabel, SectionHeader } from "@/components/event/Section";
@@ -9,7 +9,8 @@ import { useItemActions } from "@/components/event/useItemActions";
 import { BuyStatus } from "@/components/event/BuyStatus";
 import { PriceSheet } from "@/components/event/PriceSheet";
 import { Segmented } from "@/components/ui/Segmented";
-import { Sheet, SheetGroup } from "@/components/ui/Sheet";
+import { Sheet, SheetGroup, SheetRow } from "@/components/ui/Sheet";
+import { Fade } from "@/components/ui/Fade";
 import { t, useLang } from "@/lib/i18n";
 import { byCategory, Gear, gearList } from "@/lib/gear";
 import { eventApi } from "@/lib/event-api";
@@ -26,6 +27,7 @@ export default function ItemsPage() {
   const [scope, setScope] = useState<"mine" | "all">("all");
   const [sheet, setSheet] = useState<{ gear?: Gear } | null>(null);
   const [pricing, setPricing] = useState<Gear | null>(null);
+  const [info, setInfo] = useState<Gear | null>(null);
   const actions = useItemActions();
   const title = t("section.items", lang);
   if (!event || !user) return <SectionHeader title={title} />;
@@ -129,7 +131,7 @@ export default function ItemsPage() {
         <div key={group.category}>
           <GroupLabel>{categoryLabel(group.category)}</GroupLabel>
           <Card>
-            <div className="hidden sm:grid grid-cols-[minmax(0,1.6fr)_5.5rem_minmax(0,2fr)_auto] gap-x-4 px-5 pt-3 pb-1 text-[12px] text-text-secondary">
+            <div className={`hidden sm:grid ${GEAR_GRID} gap-x-4 px-5 pt-3 pb-1 text-[12px] text-text-secondary`}>
               <span>{t("items.thing", lang)}</span>
               <span>{t("items.have", lang)}</span>
               <span>{t("items.who", lang)}</span>
@@ -144,6 +146,7 @@ export default function ItemsPage() {
                 onCount={(n) => setCount(g, n)}
                 onTake={() => patchGear(g, { buyerUserId: me, buyerName: user.nickname })}
                 onBought={() => markBought(g)}
+                onOpen={() => setInfo(g)}
               />
             ))}
           </Card>
@@ -151,6 +154,15 @@ export default function ItemsPage() {
       ))}
       {shown.length === 0 && (
         <EmptyCard>{scope === "mine" ? t("items.emptyMine", lang) : t("items.empty", lang)}</EmptyCard>
+      )}
+      {info && (
+        <GearInfo
+          gear={all.find((g) => g.id === info.id) ?? info}
+          lang={lang}
+          fmt={fmt}
+          categoryLabel={categoryLabel}
+          onClose={() => setInfo(null)}
+        />
       )}
       {pricing && (
         <PriceSheet
@@ -187,6 +199,7 @@ function GearRow({
   onCount,
   onTake,
   onBought,
+  onOpen,
 }: {
   gear: Gear;
   me: string;
@@ -194,6 +207,7 @@ function GearRow({
   onCount: (n: number) => void;
   onTake: () => void;
   onBought: () => void;
+  onOpen: () => void;
 }) {
   const mine = g.bringers.find((b) => b.userId === me);
   const done = g.have >= g.needed;
@@ -235,27 +249,95 @@ function GearRow({
   else action = <span className="text-[13px] font-semibold text-positive">✓ {t("items.got", lang)}</span>;
 
   return (
-    <div className="ml-5 pr-5 py-2.5 border-t border-border-light [&:nth-child(2)]:border-t-0 grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1.6fr)_5.5rem_minmax(0,2fr)_auto] gap-x-4 items-center">
-      <span className="text-[15px] text-text-primary break-words">
+    // Нажатие на строку (кроме кнопок) открывает «Информацию» — там всё, что не поместилось.
+    <div
+      onClick={(e) => {
+        if (!(e.target as Element).closest("button")) onOpen();
+      }}
+      className={`ml-5 pr-5 py-2.5 border-t border-border-light [&:nth-child(2)]:border-t-0 grid grid-cols-[minmax(0,1fr)_auto] ${GEAR_GRID} gap-x-4 items-center cursor-pointer`}
+    >
+      <Fade className="text-[15px] text-text-primary" title={g.name}>
         {g.name}
         {g.buy && <span className="ml-1.5 text-[12px] text-text-secondary">· {t("items.toBuy", lang)}</span>}
-      </span>
+      </Fade>
       <span
         className={`hidden sm:block text-[15px] tabular-nums ${!each && !done ? "text-notice" : "text-text-secondary"}`}
       >
         {each ? "—" : `${g.have} ${t("items.of", lang)} ${g.needed}`}
       </span>
-      <span className="hidden sm:block text-[15px] text-text-secondary truncate" title={whoText(g, lang)}>
-        {whoText(g, lang)}
+      <span className="hidden sm:block min-w-0">
+        <Fade className="text-[15px] text-text-secondary">{whoText(g, lang)}</Fade>
       </span>
       <span className="row-span-2 sm:row-span-1 justify-self-end">{action}</span>
-      <span className="sm:hidden text-[13px] text-text-secondary break-words">
+      <Fade className="sm:hidden text-[13px] text-text-secondary">
         {!each && (
           <span className={done ? "" : "text-notice"}>{`${g.have} ${t("items.of", lang)} ${g.needed} · `}</span>
         )}
         {whoText(g, lang)}
-      </span>
+      </Fade>
     </div>
+  );
+}
+
+// Ширина колонки кнопок одна во всех строках, поэтому «Есть» и «Кто везёт» не съезжают.
+const GEAR_GRID = "sm:grid-cols-[minmax(0,1.6fr)_5.5rem_minmax(0,2fr)_8.5rem]";
+
+// Окно «Информация»: всё о вещи, только чтение.
+function GearInfo({
+  gear: g,
+  lang,
+  fmt,
+  categoryLabel,
+  onClose,
+}: {
+  gear: Gear;
+  lang: Lang;
+  fmt: (n: number) => string;
+  categoryLabel: (c: string) => string;
+  onClose: () => void;
+}) {
+  const each = g.forEveryone && !g.buy;
+  const quantity = str(g.data.quantity).trim();
+  const cost = num(g.data.cost);
+  const nobody = t("section.nobody", lang).toLowerCase();
+  const row = (label: string, value: ReactNode) => (
+    <SheetRow className="py-2.5 flex items-start justify-between gap-4">
+      <span className="flex-none text-[15px] text-text-primary">{label}</span>
+      <span className="min-w-0 text-right text-[15px] text-text-secondary break-words">{value}</span>
+    </SheetRow>
+  );
+  return (
+    <Sheet title={t("items.info", lang)} cancelLabel={t("section.close", lang)} onClose={onClose}>
+      <SheetGroup>
+        {row(t("transport.name", lang), g.name)}
+        {row(t("transport.type", lang), t(g.buy ? "items.buy" : "items.bringOwn", lang))}
+        {row(t("items.category", lang), categoryLabel(g.category))}
+        {quantity && row(t("items.quantity", lang), quantity)}
+        {g.forEveryone && row(t("admin.forEveryone", lang), t("items.yes", lang))}
+      </SheetGroup>
+      <SheetGroup>
+        {row(t("items.have", lang), each ? t("items.eachOwn", lang) : `${g.have} ${t("items.of", lang)} ${g.needed}`)}
+        {!each &&
+          row(
+            t("items.who", lang),
+            g.bringers.length ? (
+              <>
+                {g.bringers.map((b) => (
+                  <span key={b.claimId} className="block">
+                    {g.needed > 1 ? `${b.nickname} — ${b.count}` : b.nickname}
+                  </span>
+                ))}
+              </>
+            ) : (
+              "—"
+            )
+          )}
+        {g.buy && row(t("food.whoBuys", lang), g.buyer || nobody)}
+        {g.buy && row(t("food.alreadyBought", lang), t(g.bought ? "items.yes" : "items.no", lang))}
+        {cost > 0 && row(t("items.price", lang), fmt(cost))}
+      </SheetGroup>
+      {g.notes && <SheetGroup>{row(t("transport.notes", lang), g.notes)}</SheetGroup>}
+    </Sheet>
   );
 }
 

@@ -3,6 +3,7 @@
 import { ReactNode } from "react";
 import { t, useLang } from "@/lib/i18n";
 import { useEventDetails } from "./EventContext";
+import { Fade } from "@/components/ui/Fade";
 
 // Общие кирпичики страниц вкладки «Событие» — по макету docs/specs/event-page.
 
@@ -215,21 +216,32 @@ export function ItemCard({
   title,
   sub,
   badge,
+  fade = false,
   children,
 }: {
   title: ReactNode;
   sub?: ReactNode;
   badge?: ReactNode;
+  // Название и подпись — в одну строку, длинные плавно обрезаются (Fade).
+  fade?: boolean;
   children?: ReactNode;
 }) {
   return (
     <Card>
       <div className="px-5 py-3.5 flex items-start justify-between gap-4">
-        <span className="min-w-0">
-          <h4 className="text-[17px] font-semibold text-text-primary break-words">{title}</h4>
-          {sub && <span className="block text-[13px] text-text-secondary break-words">{sub}</span>}
+        <span className="min-w-0 flex-1">
+          <h4 className="text-[17px] font-semibold text-text-primary break-words">
+            {fade ? <Fade>{title}</Fade> : title}
+          </h4>
+          {sub &&
+            (fade ? (
+              <Fade className="text-[13px] text-text-secondary">{sub}</Fade>
+            ) : (
+              <span className="block text-[13px] text-text-secondary break-words">{sub}</span>
+            ))}
         </span>
-        {badge && <span className="pt-0.5">{badge}</span>}
+        {/* Отметка («Ты идёшь») не сжимается и не переносится, сколько бы ни было текста слева. */}
+        {badge && <span className="flex-none whitespace-nowrap pt-0.5">{badge}</span>}
       </div>
       {children && <div className="border-t border-border-light">{children}</div>}
     </Card>

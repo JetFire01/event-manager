@@ -8,6 +8,8 @@ import { FieldRow, PersonField, TextAreaField, TextField, ToggleField } from "@/
 import { useItemActions } from "@/components/event/useItemActions";
 import { BuyStatus } from "@/components/event/BuyStatus";
 import { SortableList } from "@/components/event/Sortable";
+import { PriceSheet } from "@/components/event/PriceSheet";
+import { Fade } from "@/components/ui/Fade";
 import { AIShoppingListModal } from "@/components/event/AIShoppingListModal";
 import { useDirectory } from "@/components/event/TemplatePicker";
 import { Sheet, SheetGroup, SheetRow } from "@/components/ui/Sheet";
@@ -56,6 +58,7 @@ export default function FoodPage() {
   const [drinkSheet, setDrinkSheet] = useState<{ drink?: Drink } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const [pricing, setPricing] = useState<Purchase | Drink | null>(null);
   const [copied, setCopied] = useState(false);
   const actions = useItemActions();
   const title = t("section.food", lang);
@@ -77,7 +80,7 @@ export default function FoodPage() {
     setDrinkSheet(null);
     actions.setError("");
   };
-  const anySheet = dishSheet || purchaseSheet || drinkSheet || importOpen;
+  const anySheet = dishSheet || purchaseSheet || drinkSheet || importOpen || pricing;
   const startEditing = canEdit ? () => setEditing(true) : undefined;
   const editLink = !editing && startEditing && (
     <button type="button" onClick={startEditing} className="text-accent hover:opacity-70">
@@ -98,6 +101,13 @@ export default function FoodPage() {
   // «Куплю» / «Купил» у покупки или напитка.
   async function patchRow(p: Purchase | Drink, changes: Record<string, unknown>) {
     await actions.run(() => eventApi.updateItem(event!.id, p.blockId, p.id, p.name, { ...p.data, ...changes }));
+  }
+
+  // «Купил» без цены сначала спрашивает цену, как в «Вещах» и «Моих вещах».
+  function markBought(p: Purchase | Drink) {
+    if (p.cost > 0) return patchRow(p, { bought: true });
+    actions.setError("");
+    setPricing(p);
   }
 
   // Порядок строк сохраняется по блокам (обычно блок один).
@@ -298,7 +308,7 @@ export default function FoodPage() {
                     me={me}
                     lang={lang}
                     onTake={() => patchRow(d, { buyerUserId: me, buyerName: user.nickname })}
-                    onBought={() => patchRow(d, { bought: true })}
+                    onBought={() => markBought(d)}
                   />
                 </span>
                 <Price cost={d.cost} />
@@ -400,7 +410,9 @@ export default function FoodPage() {
                   }}
                   middle={
                     <>
-                      <span className="hidden sm:block text-[15px] text-text-secondary truncate">{p.buyer || nobody}</span>
+                      <span className="hidden sm:block min-w-0">
+                        <Fade className="text-[15px] text-text-secondary">{p.buyer || nobody}</Fade>
+                      </span>
                       <Price cost={p.cost} />
                     </>
                   }
@@ -418,7 +430,7 @@ export default function FoodPage() {
                 me={me}
                 lang={lang}
                 onTake={() => patchRow(p, { buyerUserId: me, buyerName: user.nickname })}
-                onBought={() => patchRow(p, { bought: true })}
+                onBought={() => markBought(p)}
               />
             ))
           )}
@@ -499,6 +511,22 @@ export default function FoodPage() {
           }}
         />
       )}
+      {pricing && (
+        <PriceSheet
+          name={pricing.name}
+          lang={lang}
+          saving={actions.saving}
+          error={actions.error}
+          onClose={() => {
+            setPricing(null);
+            actions.setError("");
+          }}
+          onSave={async (cost) => {
+            const data = { ...pricing.data, bought: true, ...(cost !== undefined && { cost }) };
+            if (await actions.save(pricing.blockId, pricing.id, pricing.name, data)) setPricing(null);
+          }}
+        />
+      )}
       {aiOpen && (
         <AIShoppingListModal
           open
@@ -514,8 +542,9 @@ export default function FoodPage() {
 
 // Колонки списка покупок на широком экране: что, кто, цена, статус (фиксированной ширины, чтобы
 // колонка «Кто покупает» шла ровно) или «Удалить».
-const PURCHASE_GRID = "sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto_7.5rem]";
-const PURCHASE_EDIT_GRID = "sm:grid-cols-[18px_minmax(0,2fr)_minmax(0,1fr)_auto_auto]";
+// Ширина колонки «Цена» одна во всех строках, поэтому «Кто покупает» не съезжает.
+const PURCHASE_GRID = "sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_6.5rem_7.5rem]";
+const PURCHASE_EDIT_GRID = "sm:grid-cols-[18px_minmax(0,2fr)_minmax(0,1fr)_6.5rem_auto]";
 
 // Серая подпись блока слева и кнопки справа: «Меню · 6–26 июля      Изменить».
 function BlockHeader({ label, children }: { label: ReactNode; children?: ReactNode }) {
@@ -687,7 +716,11 @@ function EditableRow({
     >
       {handle}
       <button type="button" onClick={onOpen} className="min-w-0 text-left">
-        <span className="block text-[15px] text-text-primary break-words">{label}</span>
+        {wide ? (
+          <Fade className="text-[15px] text-text-primary">{label}</Fade>
+        ) : (
+          <span className="block text-[15px] text-text-primary break-words">{label}</span>
+        )}
         {(sub || mobileSub) && (
           <span className="block text-[13px] text-text-secondary break-words">
             {sub}
@@ -740,8 +773,8 @@ function MenuCell({
     return (
       <span className="min-w-0 flex flex-col items-start">
         {dishes.map((d) => (
-          <span key={d.id} title={d.notes || undefined} className="max-w-full text-[13px] sm:text-[15px] text-text-primary break-words">
-            {d.name}
+          <span key={d.id} title={d.notes || undefined} className="min-w-0 max-w-full">
+            <Fade className="text-[13px] sm:text-[15px] text-text-primary">{d.name}</Fade>
           </span>
         ))}
       </span>
@@ -754,9 +787,9 @@ function MenuCell({
           type="button"
           onClick={() => onOpen(d)}
           title={t("food.dishSettings", lang)}
-          className="max-w-full px-2.5 py-1 rounded-lg bg-surface text-left text-[13px] sm:text-[15px] text-text-primary break-words hover:text-accent"
+          className="min-w-0 max-w-full px-2.5 py-1 rounded-lg bg-surface text-left text-[13px] sm:text-[15px] text-text-primary hover:text-accent"
         >
-          {d.name}
+          <Fade>{d.name}</Fade>
         </button>
       ))}
       <button type="button" onClick={() => onOpen()} className="text-[13px] text-accent">
@@ -788,7 +821,7 @@ function PurchaseRow({
       className={`ml-5 pr-5 py-2 border-t border-border-light [&:nth-child(2)]:border-t-0 grid grid-cols-[minmax(0,1fr)_auto_auto] ${PURCHASE_GRID} gap-x-4 items-center`}
     >
       <span className="min-w-0">
-        <span className="block text-[15px] text-text-primary break-words">{p.name}</span>
+        <Fade className="text-[15px] text-text-primary">{p.name}</Fade>
         <span className="block text-[13px] text-text-secondary break-words">
           {sub}
           <span className="sm:hidden">
@@ -797,8 +830,8 @@ function PurchaseRow({
           </span>
         </span>
       </span>
-      <span className={`hidden sm:block text-[15px] truncate ${p.buyer ? "text-text-secondary" : "text-text-tertiary"}`}>
-        {p.buyer || nobody}
+      <span className="hidden sm:block min-w-0">
+        <Fade className={`text-[15px] ${p.buyer ? "text-text-secondary" : "text-text-tertiary"}`}>{p.buyer || nobody}</Fade>
       </span>
       <Price cost={p.cost} />
       <span className="justify-self-end">{status}</span>
